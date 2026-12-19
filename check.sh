@@ -25,6 +25,10 @@ rejects() { # rejects WHY CMD...: CMD must fail on the bad example, saying WHY (
   echo "ok: $* rejects the bad example: $(grep -m1 "$why" "$log" | cut -c1-90)"
 }
 fn_bad() { printf '%s\n' "$1" >> "$2"; }
+says() { # says WANT CMD...: CMD must pass and print a line matching WANT (output in $log)
+  local want=$1; shift
+  "$@" >"$log" 2>&1 && grep -q -- "$want" "$log"
+}
 init=$(git rev-parse HEAD)
 dupe=$'pub fn total(xs: &[u64]) -> u64 {\n    let mut t = 0;\n    for x in xs {\n        t += x * 2 + 1;\n    }\n    if t > 100 {\n        t -= 7;\n    }\n    let mut u = 3;\n    for x in xs {\n        u = u * 31 + x;\n    }\n    t + u\n}'
 new_crate() { # a crate that depends on config and never uses it
@@ -66,7 +70,8 @@ mkdir -p crates/config/src/dupes tests && fn_bad "$dupe" crates/config/src/dupes
 rejects "Clone found" just dup
 commit "feat: existing copies"
 git update-ref refs/remotes/origin/main HEAD
-just dup | grep -q 'Clone found' && die "just dup listed clones on a pass"
+just dup >"$log" 2>&1 || die "just dup failed on copies origin/main has"
+grep -q 'Clone found' "$log" && die "just dup listed clones on a pass"
 echo "ok: copies already on origin/main pass, without listing them"
 fn_bad "$dupe" crates/app/src/c.rs
 rejects "Clone found" just dup
@@ -112,16 +117,16 @@ rejects "must ignore .env.local" just wiring; reset "$init"
 printf '\n# New.\nNEW_SETTING=\n' >> .env.schema
 rejects ".env.schema and config::VARS differ" just test; reset "$init"
 printf 'json\n' > "$log.fmt"
-LOG_FORMAT_FILE="$log.fmt" cargo run -q 2>&1 | grep -q '^{"timestamp"' || die "LOG_FORMAT_FILE did not switch to JSON logs"
-API_TOKEN=tok-plain cargo run -q 2>&1 | grep -q 'api_token_set=true' || die "a plain env var did not reach the app"
+says '^{"timestamp"' env LOG_FORMAT_FILE="$log.fmt" cargo run -q || die "LOG_FORMAT_FILE did not switch to JSON logs"
+says 'api_token_set=true' env API_TOKEN=tok-plain cargo run -q || die "a plain env var did not reach the app"
 rejects "set API_TOKEN or API_TOKEN_FILE, not both" env API_TOKEN=a API_TOKEN_FILE="$log.fmt" cargo run -q
 echo "ok: NAME_FILE and plain env vars reach the app without Varlock"
 if command -v varlock >/dev/null; then
   echo "API_TOKEN=exec(\`echo tok-from-a-local-command\`)" > .env.local
   git check-ignore -q .env.local || die ".env.local is not ignored"
-  just run 2>&1 | grep -q 'api_token_set=true' || die "just run did not pass the .env.local value"
+  says 'api_token_set=true' just run || die "just run did not pass the .env.local value"
   LOG_FORMAT=xml just run >"$log" 2>&1 && die "varlock accepted an invalid LOG_FORMAT"
-  LOG_FORMAT=json just run 2>&1 | grep -q '^{"timestamp"' || die "a shell env var did not win over the files"
+  says '^{"timestamp"' env LOG_FORMAT=json just run || die "a shell env var did not win over the files"
   rm .env.local
   echo "ok: just run takes values from a command in .env.local; the shell wins; types are checked"
 else
@@ -229,7 +234,7 @@ old="$out.old" && mkdir "$old"
   rejects "run 'just lints'" just lints-check
   just lints
   grep -q '^[a-z]' lints.toml && die "lints moved from the old Cargo.toml duplicate the template: $(cat lints.toml)"
-  just deny 2>&1 | grep -q 'deny: deny.toml replaces \[licenses\]' || die "just deny did not say which tables deny.toml replaces"
+  says 'deny: deny.toml replaces \[licenses\]' just deny || die "just deny did not say which tables deny.toml replaces"
   just check
   rejects "set rust-version" just msrv
 )
@@ -267,7 +272,7 @@ echo '# a shared change' >> lints.toml
 if ! hook 2>"$log" || ! grep -q "shared files changed (lints.toml" "$log" || grep -q "cargo clippy" "$log"; then
   cat "$log"; die "a shared change made the Stop hook lint the workspace"
 fi
-scripts/lint-changed.sh --shared-all 2>&1 | grep -qx 'lint-changed: cargo clippy --workspace' || die "pre-push did not lint the workspace"
+says '^lint-changed: cargo clippy --workspace$' scripts/lint-changed.sh --shared-all || die "pre-push did not lint the workspace"
 echo "ok: a shared change: the Stop hook says to run just lint; pre-push lints the workspace"
 git update-ref -d refs/remotes/origin/main; reset "$init"
 
