@@ -1,6 +1,32 @@
 # Changelog
 
 ## Unreleased
+### Adoption fixes (from applying the starter to an existing 20-crate workspace)
+- Project-owned now, so `copier update` and `copier copy --overwrite` keep them: `AGENTS.md`, `CLAUDE.md`, `justfile`, `.gitignore`, `rust-toolchain.toml`, `rustfmt.toml`, `.github/dependabot.yml`, `.claude/settings.json`, `.env.schema`, `fuzz/`, `.cargo/mutants.toml`.
+- Starter rules moved to template-owned `docs/starter/rules.md`, linked from `AGENTS.md`; recipes moved to `.config/starter.just`, imported by the `justfile`, where a same-named recipe (e.g. `test`) replaces the starter's.
+- `just wiring` (and a CI step before `just check`) fails when the `justfile` no longer imports the starter recipes, `AGENTS.md` does not link the rules, or `.env.local` is not ignored.
+- `adopt` question: skips the sample crates, `fuzz/` and `docs/brief.md`; `claude_plugin` question (default off when adopting).
+- The workflow is now `rust-starter.yml` (name `rust-starter`), so a project's `ci.yml` is its own; the concurrency group carries the workflow name and no longer cancels project jobs.
+- Reusable CI: docs-only pull requests skip the Rust jobs; the Rust cache has its own prefix key.
+- `just msrv` reads `rust-version` with a trailing comment.
+- `just check` runs every gate and lists the failed ones.
+- `just setup` stops with the unset command when `core.hooksPath` is set.
+- Pre-push lints only the changed crates (the workspace when a shared file changed); the Stop hook no longer lints the whole workspace on a shared change, it says to run `just lint`. The pre-commit secret scan warns and passes when gitleaks is missing.
+- Debt mode: also rustdoc lints and the no-feature pass; warns before allowing a threshold lint; prints a `deny.toml` block for failing advisories; passes the lint cap to clippy-driver only, so `just lint` rebuilds no dependency afterwards.
+- `just deny` says which template tables `deny.toml` replaces; `just dup` lists clones only on failure.
+- README: adoption steps, which files are kept, `core.hooksPath`, excluded crates, clippy.toml keys to merge, typos has no baseline, workspace vs per-crate tests, upgrading.
+
+### Added
+- Errors: one convention (`thiserror` per library crate, `anyhow` only in binaries), enforced by a `deny.toml` wrapper.
+- `crates/telemetry`: one call sets up `tracing` (readable in dev, JSON in release), `metrics` with a Prometheus endpoint, and OpenTelemetry OTLP/HTTP export behind the `otel` feature, off by default. Profiling docs and recipes for samply, dhat and tokio-console; a `profiling` profile.
+- Coverage floor (80%) on changed lines: `just cover` (cargo-llvm-cov + diff-cover), a CI job on pull requests.
+- Fuzzing: `fuzz/` with a cargo-fuzz target, `just fuzz`, nightly workflow.
+- Mutation testing: `just mutants` (cargo-mutants), nightly workflow, `just mutants-diff` for a branch.
+- Tests run on cargo-nextest, doctests with `cargo test --doc`; `.config/nextest.toml` CI profile.
+- Release profile: thin LTO, one codegen unit, debuginfo stripped.
+- Secrets: `crates/config` reads `NAME` or a mounted `NAME_FILE`, secrets as `secrecy::SecretString`; `.env.schema` for Varlock (pinned 1.26.0, `just run`) with each person's values in a git-ignored `.env.local`; plain environment variables need no Varlock; `just env-check` rejects a secret value in the schema; `docs/starter/secrets.md`.
+
+### Earlier
 - Copy-paste detector (jscpd): fails on copies `origin/main` lacks, or any copy without it.
 - Unused dependency check (cargo-shear); unused code stays a lint error.
 - Skills as a Claude Code plugin (`rust-kit`): `new-module`, `promote-pattern`, `project-kickoff`.

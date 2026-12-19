@@ -4,7 +4,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(mktemp -d)
-[[ -n ${KEEP:-} ]] || trap 'rm -rf "$out" "$out.old" "$out.min"' EXIT
+[[ -n ${KEEP:-} ]] || trap 'rm -rf "$out" "$out.old" "$out.min" "$out.adopt"' EXIT
 shellcheck "$here"/check.sh "$here"/template/scripts/*.sh "$here"/template/.claude/hooks/*.sh
 actionlint "$here"/.github/workflows/*.yml
 jq -e . "$here"/.claude-plugin/marketplace.json "$here"/plugin/.claude-plugin/plugin.json >/dev/null
@@ -41,24 +41,33 @@ unpinned "$log.yml" >/dev/null || die "the pin check accepted a tag"
 echo "ok: all pinned; the check rejects a tag"
 min=$(sed -n 's/^_min_copier_version: "\(.*\)"/\1/p' "$here/copier.yml")
 uvx "copier@$min" copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$here" "$out.old"
-unpinned "$out.old"/.github/workflows/ci.yml && die "copier $min does not pin the shared workflow"
+unpinned "$out.old"/.github/workflows/rust-starter*.yml && die "copier $min does not pin the shared workflow"
 mv "$out.old" "$out.min"
 echo "ok: the declared minimum copier ($min) pins the shared workflow"
-jq -e '.permissions.deny | index("Bash(LEFTHOOK=0 *)") and index("Bash(git -c core.hooksPath*)")' .claude/settings.json >/dev/null \
-  || die "hook bypasses are not denied"
+jq -e '.permissions.deny | index("Bash(LEFTHOOK=0 *)") and index("Bash(git -c core.hooksPath*)") and index("Read(./.env.local)")' .claude/settings.json >/dev/null \
+  || die "hook bypasses or .env.local reads are not denied"
+jq -e '.enabledPlugins["rust-kit@rust-starter"]' .claude/settings.json >/dev/null || die "a new project should enable the plugin"
+grep -qF "group: \${{ github.workflow }}-\${{ github.ref }}" .github/workflows/rust-starter.yml \
+  || die "the concurrency group must carry the workflow name, apart from the project's own workflows"
+echo "ok: settings deny bypasses and .env.local reads; the CI concurrency group is per workflow"
 
 echo "== clean project passes every gate"
 just check
 just secrets
 just msrv
 
+echo "== 0 just check runs every gate and lists the failed ones"
+fn_bad 'fn   spaced() {}' crates/app/src/main.rs
+fn_bad $'#[cfg(test)]\nmod failing {\n    #[test]\n    fn fails() {\n        assert_eq!(super::LogFormat::parse("json"), None);\n    }\n}' crates/config/src/lib.rs
+rejects "failed gates: fmt-check lint test" just check; reset "$init"
+
 echo "== 1 copy-paste detector"
 mkdir -p crates/config/src/dupes tests && fn_bad "$dupe" crates/config/src/dupes/a.rs && fn_bad "$dupe" tests/b.rs
 rejects "Clone found" just dup
 commit "feat: existing copies"
 git update-ref refs/remotes/origin/main HEAD
-just dup
-echo "ok: copies already on origin/main pass"
+just dup | grep -q 'Clone found' && die "just dup listed clones on a pass"
+echo "ok: copies already on origin/main pass, without listing them"
 fn_bad "$dupe" crates/app/src/c.rs
 rejects "Clone found" just dup
 git update-ref -d refs/remotes/origin/main; reset "$init"
@@ -73,8 +82,13 @@ echo "== 3 shared-module ban"
 fn_bad $'/// Home.\n#[must_use]\npub fn home() -> Option<String> {\n    std::env::var("HOME").ok()\n}' crates/config/src/lib.rs
 rejects 'disallowed method' just lint; reset "$init"
 
-echo "== 5 crate boundaries (only app may depend on config)"
-sed -i 's/^deny = \[/deny = [{ crate = "config", wrappers = ["app"], reason = "demo" },/' deny.toml
+echo "== 4 errors: only binaries use anyhow"
+new_crate && sed -i 's/^config.workspace = true/config.workspace = true\nanyhow.workspace = true/' crates/extra/Cargo.toml
+cargo generate-lockfile -q --offline
+rejects "crate 'anyhow = .*' is explicitly banned" just deny; reset "$init"
+
+echo "== 5 crate boundaries (only app and telemetry may depend on config)"
+sed -i 's/^deny = \[/deny = [{ crate = "config", wrappers = ["app", "telemetry"], reason = "demo" },/' deny.toml
 just deny
 new_crate
 rejects 'error\[banned\]' just deny; reset "$init"
@@ -83,7 +97,36 @@ echo "== 6 secret scanning on commit"
 echo 'clean = 1' > clean.txt && git add clean.txt && lefthook run pre-commit --no-auto-install
 printf 'token = "ghp_%s"\n' "$(head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 36)" > leak.txt
 git add leak.txt
-rejects "leaks found" lefthook run pre-commit --no-auto-install; reset "$init"
+rejects "leaks found" lefthook run pre-commit --no-auto-install
+mkdir -p "$log.bin" && ln -sf "$(command -v bash)" "$log.bin/bash"
+PATH="$log.bin" scripts/gitleaks-staged.sh 2>"$log" || die "pre-commit failed without gitleaks"
+grep -q "CI still scans" "$log" || die "no warning when gitleaks is missing"
+echo "ok: without gitleaks the pre-commit scan warns and passes"
+reset "$init"
+
+echo "== 7 settings and secrets"
+sed -i 's/^API_TOKEN=$/API_TOKEN=tok-real-value/' .env.schema
+rejects "sensitive items must have no value" just env-check; reset "$init"
+sed -i '/^\.env/d' .gitignore
+rejects "must ignore .env.local" just wiring; reset "$init"
+printf '\n# New.\nNEW_SETTING=\n' >> .env.schema
+rejects ".env.schema and config::VARS differ" just test; reset "$init"
+printf 'json\n' > "$log.fmt"
+LOG_FORMAT_FILE="$log.fmt" cargo run -q 2>&1 | grep -q '^{"timestamp"' || die "LOG_FORMAT_FILE did not switch to JSON logs"
+API_TOKEN=tok-plain cargo run -q 2>&1 | grep -q 'api_token_set=true' || die "a plain env var did not reach the app"
+rejects "set API_TOKEN or API_TOKEN_FILE, not both" env API_TOKEN=a API_TOKEN_FILE="$log.fmt" cargo run -q
+echo "ok: NAME_FILE and plain env vars reach the app without Varlock"
+if command -v varlock >/dev/null; then
+  echo "API_TOKEN=exec(\`echo tok-from-a-local-command\`)" > .env.local
+  git check-ignore -q .env.local || die ".env.local is not ignored"
+  just run 2>&1 | grep -q 'api_token_set=true' || die "just run did not pass the .env.local value"
+  LOG_FORMAT=xml just run >"$log" 2>&1 && die "varlock accepted an invalid LOG_FORMAT"
+  LOG_FORMAT=json just run 2>&1 | grep -q '^{"timestamp"' || die "a shell env var did not win over the files"
+  rm .env.local
+  echo "ok: just run takes values from a command in .env.local; the shell wins; types are checked"
+else
+  echo "skip: varlock not installed, just run not exercised"
+fi
 
 echo "== 8 commit messages"
 commit "feat: add login" && scripts/commit-msg.sh --range "$init" HEAD
@@ -112,11 +155,11 @@ sed -i 's/^rust.unsafe_code = "forbid"/rust.unsafe_code = "allow"/' Cargo.toml
 rejects "out of date" just lints-check; reset "$init"
 new_crate && sed -i '/^\[lints\]/,$d' crates/extra/Cargo.toml
 rejects "workspace = true" just lints-check; reset "$init"
-printf '[profile.release]\nlto = true\n' >> Cargo.toml
+printf '[profile.bench]\nlto = true\n' >> Cargo.toml
 rejects "above the line" just lints
 grep -q '^lto = true' Cargo.toml || die "just lints deleted content after its block"
 reset "$init"
-sed -i 's/^\[workspace.dependencies\]/\n[profile.release]\nlto = true\n\n\n[workspace.dependencies]/' Cargo.toml
+sed -i 's/^\[workspace.dependencies\]/\n[profile.bench]\nlto = true\n\n\n[workspace.dependencies]/' Cargo.toml
 cp Cargo.toml Cargo.toml.want && just lints
 cmp Cargo.toml Cargo.toml.want || die "just lints rewrote content above its block"
 echo "ok: just lints keeps everything above its block, blank lines included"
@@ -135,14 +178,37 @@ reset "$init"
 above $'[workspace.lints.clippy]\n  print_stdout = "deny"'
 rejects "cannot move" just lints; reset "$init"
 echo 'rust.missing_docs = "deny"' >> lints.toml && just lints
-echo '# mine' | tee -a clippy.toml deny.toml docs/shared-modules.md crates/app/Cargo.toml >/dev/null
-echo 'local edit' >> AGENTS.md && commit "chore: local edits"
+owned=(clippy.toml deny.toml docs/shared-modules.md docs/brief.md crates/app/Cargo.toml AGENTS.md CLAUDE.md
+  justfile .gitignore rust-toolchain.toml rustfmt.toml .github/dependabot.yml .claude/settings.json .env.schema
+  fuzz/Cargo.toml .cargo/mutants.toml)
+for f in "${owned[@]}"; do echo '# mine' >> "$f"; done
+echo 'local edit' | tee -a docs/starter/rules.md .config/starter.just >/dev/null
+commit "chore: local edits"
 mine=$(git rev-parse HEAD)
 uvx copier recopy --quiet --defaults --overwrite --vcs-ref=HEAD
-git diff --exit-code "$mine" -- Cargo.toml lints.toml clippy.toml deny.toml docs crates
-if grep -q 'local edit' AGENTS.md; then echo "FAIL: copier kept a local edit to AGENTS.md" >&2; exit 1; fi
-echo "ok: copier recopy keeps project-owned files and resets template-owned ones"
+git diff --exit-code "$mine" -- Cargo.toml lints.toml "${owned[@]}"
+if grep -q 'local edit' docs/starter/rules.md .config/starter.just; then die "copier kept a local edit to a template-owned file"; fi
+echo "ok: copier recopy keeps project-owned files (AGENTS.md, .claude/settings.json, justfile...) and resets template-owned ones"
 reset "$init"
+
+echo "== 9a adopt an existing project: copier copy --overwrite keeps its files"
+adopt="$out.adopt" && mkdir -p "$adopt/.github/workflows" "$adopt/.claude"
+(
+  cd "$adopt"
+  printf '# Our rules\n' > AGENTS.md; printf '@AGENTS.md\n' > CLAUDE.md; printf 'build:\n    echo ours\n' > justfile
+  printf 'target\n' > .gitignore; printf '[toolchain]\nchannel = "1.100.0"\ntargets = ["wasm32-unknown-unknown"]\n' > rust-toolchain.toml
+  printf 'max_width = 120\n' > rustfmt.toml; printf '{ "hooks": {} }\n' > .claude/settings.json
+  printf 'version: 2\nupdates: []\n' > .github/dependabot.yml
+  printf 'name: ci\non: push\nconcurrency: { group: "ci-%s" }\njobs: {}\n' "\${{ github.ref }}" > .github/workflows/ci.yml
+  git init -q -b main && git add -A && git -c commit.gpgsign=false commit -qm "feat: ours"
+  uvx copier copy --quiet --defaults --overwrite --vcs-ref=HEAD -d project_name=demo -d adopt=true "$here" .
+  git diff --exit-code || die "adopting overwrote a project file"
+  for f in crates fuzz docs/brief.md; do [[ ! -e $f ]] || die "adopting wrote $f"; done
+  [[ -f .config/starter.just && -f .github/workflows/rust-starter.yml ]] || die "adopting skipped template files"
+  rejects "justfile must contain: import '.config/starter.just'" scripts/wiring-check.sh
+  if ! grep -q "link docs/starter/rules.md" "$log" || ! grep -q "must ignore .env.local" "$log"; then die "wiring did not list every gap"; fi
+)
+echo "ok: adopting keeps AGENTS.md, justfile, ci.yml, toolchain, settings; no sample crates; wiring lists what to connect"
 
 echo "== 9b copier update from the first release (ea66d1c), and adoption with an existing deny.toml"
 old="$out.old" && mkdir "$old"
@@ -153,13 +219,35 @@ old="$out.old" && mkdir "$old"
   git init -q -b main && git add -A && git -c commit.gpgsign=false commit -qm "feat: init"
   uvx copier update --quiet --defaults --vcs-ref=HEAD
   grep -q '^\[licenses\]' deny.toml || die "test setup: the old deny.toml should keep its own tables"
+  [[ ! -e .github/workflows/ci.yml ]] || die "copier update left the old template ci.yml next to rust-starter.yml"
+  rejects "justfile must contain: import '.config/starter.just'" scripts/wiring-check.sh
+  # The migration the CHANGELOG describes: the new justfile, the rules link, the .gitignore lines.
+  cp "$here/template/justfile" justfile
+  printf '\nRead docs/starter/rules.md.\n' >> AGENTS.md
+  printf '.env.local\n.env.*.local\n' >> .gitignore
+  scripts/wiring-check.sh
   rejects "run 'just lints'" just lints-check
   just lints
   grep -q '^[a-z]' lints.toml && die "lints moved from the old Cargo.toml duplicate the template: $(cat lints.toml)"
+  just deny 2>&1 | grep -q 'deny: deny.toml replaces \[licenses\]' || die "just deny did not say which tables deny.toml replaces"
   just check
   rejects "set rust-version" just msrv
 )
 echo "ok: an old project updates; its lints move, its deny.toml tables win, msrv says what is missing"
+
+echo "== 9c copier update keeps the sample crates, fuzz/ and docs/brief.md a first copy wrote"
+(
+  cd "$out.old" && git clone -q "$here" tpl && cd tpl
+  echo 'one more rule' >> template/docs/starter/rules.md && git -c commit.gpgsign=false commit -qam "feat: next"
+  cd .. && mkdir p && cd p
+  uvx copier copy --quiet --defaults --vcs-ref=HEAD~1 -d project_name=demo ../tpl .
+  git init -q -b main && echo '// mine' >> crates/telemetry/src/lib.rs && git add -A && git -c commit.gpgsign=false commit -qm init
+  uvx copier update --quiet --defaults --vcs-ref=HEAD
+  grep -q 'one more rule' docs/starter/rules.md || die "copier update did not bring the new rule"
+  git diff --exit-code -- crates fuzz docs/brief.md || die "copier update changed the sample crates"
+  grep -q '// mine' crates/telemetry/src/lib.rs || die "copier update lost a project edit"
+)
+echo "ok: an update refreshes template-owned files and leaves crates/, fuzz/, docs/brief.md alone"
 
 echo "== 12 Stop hook lints only changed crates, committed work included"
 hook() { echo "{\"cwd\": \"$out/crates\"}" | .claude/hooks/lint-changed.sh; }
@@ -174,6 +262,13 @@ reset HEAD~1
 fn_bad '// a clean change to app' crates/app/src/main.rs && commit "feat: clean app"
 hook
 echo "ok: the hook passes when only clean crates changed (config, unchanged, is not linted)"
+reset "$init" && git update-ref refs/remotes/origin/main HEAD
+echo '# a shared change' >> lints.toml
+if ! hook 2>"$log" || ! grep -q "shared files changed (lints.toml" "$log" || grep -q "cargo clippy" "$log"; then
+  cat "$log"; die "a shared change made the Stop hook lint the workspace"
+fi
+scripts/lint-changed.sh --shared-all 2>&1 | grep -qx 'lint-changed: cargo clippy --workspace' || die "pre-push did not lint the workspace"
+echo "ok: a shared change: the Stop hook says to run just lint; pre-push lints the workspace"
 git update-ref -d refs/remotes/origin/main; reset "$init"
 
 echo "== 13 debt mode"
@@ -181,14 +276,56 @@ just debt && git diff --exit-code lints.toml
 fn_bad 'pub fn a() -> u8 { "1".parse().unwrap() }' crates/config/src/lib.rs
 fn_bad 'pub fn b() -> u8 { "2".parse().unwrap() }' crates/config/src/lib.rs
 rejects 'used .unwrap()' just lint
-just debt
-grep -qx 'clippy.unwrap_used = "allow" # 2' lints.toml || { cat lints.toml; echo "FAIL: debt count" >&2; exit 1; }
-just lint
-echo "ok: debt mode lists failing lints with counts and then passes"
+fn_bad $'#[cfg(not(feature = "otel"))]\n#[must_use]\npub fn c() -> u8 { "3".parse().unwrap() }' crates/telemetry/src/lib.rs
+fn_bad $'/// See [`Missing`].\n#[must_use]\npub const fn d(on: bool) -> bool { on }' crates/config/src/lib.rs
+rejects 'unresolved link' just doc
+just debt 2>"$log"
+grep -qx 'clippy.unwrap_used = "allow" # 3' lints.toml || { cat lints.toml; die "debt count (with the no-feature pass)"; }
+grep -qx 'rustdoc.broken_intra_doc_links = "allow" # 1' lints.toml || { cat lints.toml; die "debt missed a rustdoc lint"; }
+grep -q "WARNING clippy.fn_params_excessive_bools is tuned by 'max-fn-params-bools'" "$log" || { cat "$log"; die "no threshold warning"; }
+just lint 2>&1 | tee "$log" >/dev/null
+just doc
+rebuilt=$(grep -E '^\s*Checking ' "$log" | grep -vE 'Checking (app|config|telemetry) ' || true)
+[[ -z $rebuilt ]] || die "just lint rebuilt dependencies after just debt: $rebuilt"
+echo "ok: debt lists clippy, rustdoc and no-feature lints with counts, warns on threshold lints, rebuilds no dependency"
 reset "$init"
 
 echo "== 14 minimum Rust version"
+sed -i 's/^rust-version = "\([^"]*\)"/rust-version = "\1" # MSRV/' Cargo.toml
+just msrv >/dev/null 2>&1 || die "just msrv broke on a trailing comment"
+reset "$init"
 fn_bad 'pub fn lock(f: &std::fs::File) -> std::io::Result<()> { f.lock() }' crates/config/src/lib.rs
 rejects file_lock just msrv; reset "$init"
+
+echo "== 15 a project recipe replaces the starter's; setup refuses core.hooksPath"
+printf '\ntest:\n    echo project-test\n' >> justfile
+[[ $(just test 2>/dev/null) == project-test ]] || die "a justfile recipe did not replace the starter's"
+reset "$init"
+git config core.hooksPath .githooks
+rejects "core.hooksPath is set" just setup
+git config --unset core.hooksPath
+
+echo "== 16 tests: nextest, and doctests"
+fn_bad $'/// ```\n/// assert_eq!(config::LogFormat::parse("json"), None);\n/// ```\npub const DOC: u8 = 0;' crates/config/src/lib.rs
+rejects "FAILED" just test; reset "$init"
+
+echo "== 17 coverage floor on changed lines"
+git update-ref refs/remotes/origin/main HEAD
+fn_bad $'/// Doubles.\n#[must_use]\npub const fn double(x: u32) -> u32 {\n    x * 2\n}' crates/config/src/lib.rs
+rejects "Missing lines" just cover
+fn_bad $'#[cfg(test)]\nmod double_tests {\n    #[test]\n    fn doubles() {\n        assert_eq!(super::double(2), 4);\n    }\n}' crates/config/src/lib.rs
+just cover >/dev/null
+echo "ok: the tested change passes"
+git update-ref -d refs/remotes/origin/main; reset "$init"
+
+echo "== 18 fuzzing"
+just fuzz 5 >/dev/null 2>&1 || die "clean fuzz run failed"
+sed -i 's/^    pub fn parse(value: &str) -> Option<Self> {/&\n        let _ = value.as_bytes()[1];/' crates/config/src/lib.rs
+rejects "panicked at" just fuzz 30; reset "$init"
+
+echo "== 19 mutation testing"
+just mutants >"$log" 2>&1 || { cat "$log"; die "mutants found survivors in the clean project"; }
+fn_bad $'/// Doubles.\n#[must_use]\npub const fn double(x: u32) -> u32 {\n    x * 2\n}\n#[cfg(test)]\nmod weak {\n    #[test]\n    fn positive() {\n        assert!(super::double(2) > 0);\n    }\n}' crates/config/src/lib.rs
+rejects "MISSED" just mutants --re double; reset "$init"
 
 echo "all gates proven"
