@@ -1,0 +1,5 @@
+{
+  "name": "rust-starter",
+  "owner": { "name": "Rasbandit" },
+  "plugins": [{ "name": "rust-kit", "source": "./plugin", "description": "Skills for projects built from rust-starter" }]
+}
