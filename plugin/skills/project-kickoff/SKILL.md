@@ -15,7 +15,7 @@ Ask with AskUserQuestion, 2 to 4 questions per round, each with suggested answer
 
 ## Write
 
-1. `docs/brief.md`: purpose, users, shape, limits, out of scope, open questions, then "Project rules". Under 40 lines. Replace the "Not written yet" line.
+1. `docs/brief.md`: purpose, users, shape, limits, out of scope, open questions. Under 40 lines. Project rules go under "Project rules" in `AGENTS.md`. Replace the "Not written yet" line.
 2. One crate per responsibility under `crates/`. For each library that only one crate should touch, run the `new-module` skill (wrapper crate, row, ban, `deny.toml` wrapper).
 3. Set `rust-version` in `Cargo.toml` if the answer differs.
 4. Run `just check`, commit (`feat: kickoff`), and show the owner the brief.

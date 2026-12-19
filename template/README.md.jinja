@@ -1,4 +1,8 @@
 # {{ project_name }}
 
-`just setup` once (needs `lefthook`, `gitleaks`, `cargo-deny`, `cargo-shear`, `typos`, `jq`, Node for `npx`), `just check` before a pull request.
+`just setup` once (needs `lefthook`, `gitleaks`, `cargo-deny`, `cargo-shear`, `cargo-nextest`, `typos`, `jq`, `uv`, Node for `npx`), `just check` before a pull request, `just cover` for the coverage floor on changed lines.
+Run: `cargo run` (settings from environment variables), or `just run` with your own `.env.local` (see `docs/starter/secrets.md`).
+Slow checks run nightly in CI: `just fuzz` (nightly Rust, `cargo-fuzz`) and `just mutants` (`cargo-mutants`). Profiling: `docs/starter/profiling.md`.
+{%- if not adopt %}
 New project: run the `project-kickoff` skill in Claude Code.
+{%- endif %}

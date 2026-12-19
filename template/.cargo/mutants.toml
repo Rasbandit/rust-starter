@@ -1,0 +1,6 @@
+# cargo-mutants settings (https://mutants.rs). Template-owned.
+# Each exclusion says why no test can catch it.
+exclude_re = [
+  # Pretty in debug builds, JSON in release: tests build one profile, so one mutant always survives.
+  "LogFormat::for_build",
+]

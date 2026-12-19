@@ -1,0 +1,12 @@
+name: nightly
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  # The reusable nightly workflow, end to end on a rendered project.
+  reusable:
+    uses: ./.github/workflows/rust-nightly.yml
+    with: { self-test: true, fuzz-seconds: 60 }

@@ -1,0 +1,15 @@
+# Template-owned. Slow checks, nightly and on demand: fuzzing and mutation testing.
+# The jobs live in the starter: {{ starter_repo }}/.github/workflows/rust-nightly.yml.
+name: rust-starter-nightly
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+concurrency:
+  group: {% raw %}${{ github.workflow }}{% endraw %}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  rust:
+    uses: {{ starter_repo }}/.github/workflows/rust-nightly.yml@{{ _copier_conf.vcs_ref_hash }}
