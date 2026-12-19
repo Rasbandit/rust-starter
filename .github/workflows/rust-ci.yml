@@ -21,11 +21,10 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_BUILD_WARNINGS: deny
-  NEXTEST_PROFILE: ci
   DIR: ${{ inputs.self-test && 'demo' || '.' }}
 jobs:
-  # Skipped jobs count as passed for required checks, so a docs-only pull request merges
-  # without building anything.
+  # A docs-only pull request skips the Rust build: msrv and coverage are skipped (skipped jobs
+  # count as passed for required checks) and check runs only wiring and typos.
   scope:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -42,11 +41,14 @@ jobs:
           rust=true
           if [[ -n $BASE ]] && ! grep -qvE "$DOCS" < <(git diff --name-only "$BASE...HEAD"); then rust=false; fi
           echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
+  # Always runs: a docs-only pull request still gets the gates that read Markdown (wiring,
+  # typos); the Rust build and the rest of `just check` run only when Rust may have changed.
   check:
     needs: scope
-    if: needs.scope.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      RUST: ${{ needs.scope.outputs.rust }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { fetch-depth: 0 } # origin/main is the copy detector's baseline
@@ -54,7 +56,8 @@ jobs:
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
       - if: inputs.self-test
         run: uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo . demo && git -C demo init -q && git -C demo add -A
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - if: env.RUST == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: v0-rust-starter # apart from the caches of the project's own jobs
           workspaces: ${{ env.DIR }}
@@ -63,9 +66,13 @@ jobs:
         with: { tool: "just,cargo-deny,typos,cargo-shear,cargo-nextest" }
       # Before `just check`: a justfile that no longer imports the starter's recipes would run
       # stale gates and pass.
-      - run: scripts/wiring-check.sh
+      - run: .config/scripts/wiring-check.sh
         working-directory: ${{ env.DIR }}
-      - run: just check
+      - if: env.RUST != 'true'
+        run: typos
+        working-directory: ${{ env.DIR }}
+      - if: env.RUST == 'true'
+        run: just check
         working-directory: ${{ env.DIR }}
   msrv:
     needs: scope
@@ -122,7 +129,7 @@ jobs:
       - env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-          SCRIPT: ${{ inputs.self-test && 'template/' || '' }}scripts/commit-msg.sh
+          SCRIPT: ${{ inputs.self-test && 'template/' || '' }}.config/scripts/commit-msg.sh
         run: '"$SCRIPT" --range "$BASE" "$HEAD"'
   secrets:
     runs-on: ubuntu-latest

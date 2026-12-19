@@ -1,11 +1,11 @@
 //! The application.
 
-#[cfg(feature = "dhat-heap")]
+#[cfg(all(feature = "dhat-heap", not(test)))]
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
 fn main() -> anyhow::Result<()> {
-    #[cfg(feature = "dhat-heap")]
+    #[cfg(all(feature = "dhat-heap", not(test)))]
     let _heap = dhat::Profiler::new_heap();
     let config = config::Config::from_env()?;
     let _telemetry = telemetry::init(&config.telemetry)?;

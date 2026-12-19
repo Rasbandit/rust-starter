@@ -32,18 +32,18 @@ check:
 
 # Project-owned files still wired to the starter (justfile import, rules link, .gitignore).
 wiring:
-    scripts/wiring-check.sh
+    .config/scripts/wiring-check.sh
 
 # Rewrite the Cargo.toml lint block from .config/lints.toml and lints.toml.
 lints:
-    scripts/lints.sh
+    .config/scripts/lints.sh
 
 lints-check:
-    scripts/lints.sh --check
+    .config/scripts/lints.sh --check
 
 # Adopt the strict lints in an existing project (see the starter README).
 debt:
-    scripts/debt.sh
+    .config/scripts/debt.sh
 
 fmt-check:
     cargo fmt --all --check
@@ -54,13 +54,13 @@ lint:
 
 # Clippy on the crates changed since the merge base with origin/main (the pre-push hook).
 lint-changed *args:
-    scripts/lint-changed.sh {{args}}
+    .config/scripts/lint-changed.sh {{args}}
 
 # One build for the whole workspace, so features unify as in `cargo build --workspace`. If your
 # CI tests crate by crate, replace this recipe in justfile (`cargo nextest run -p ...`).
 # nextest runs no doctests, so `cargo test --doc` runs them.
 test:
-    cargo nextest run --workspace --all-features --locked --no-tests=warn
+    cargo nextest run --workspace --all-features --locked --no-tests=warn --no-fail-fast
     cargo test --doc --workspace --all-features --locked
 
 doc:
@@ -93,7 +93,7 @@ typos:
 
 # .env.schema documents variables; a @sensitive item never carries a value there.
 env-check:
-    scripts/env-check.sh
+    .config/scripts/env-check.sh
 
 secrets:
     gitleaks git --redact --no-banner
@@ -108,7 +108,7 @@ msrv:
     cargo "+$v" check --workspace --all-targets --all-features --locked
 
 commits base head:
-    scripts/commit-msg.sh --range {{base}} {{head}}
+    .config/scripts/commit-msg.sh --range {{base}} {{head}}
 
 # Coverage floor on the lines changed since BASE (diff-cover over cargo-llvm-cov's LCOV).
 # The floor is a percentage of changed, instrumented lines; unchanged code is not counted.

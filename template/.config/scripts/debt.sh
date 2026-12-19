@@ -4,8 +4,8 @@
 # listed there are kept. Then `just lint` and `just doc` pass and each debt line can be paid off
 # one at a time. Advisories cargo-deny reports are printed for deny.toml, not written.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-scripts/lints.sh
+cd "$(dirname "$0")/../.."
+.config/scripts/lints.sh
 # Every lint is capped at warn, so all crates build and all hits come out in one pass. The cap is
 # passed to clippy-driver and rustdoc only, so dependencies keep the fingerprints `just lint`
 # uses and are not rebuilt. Both feature passes run, like `just lint`.
@@ -39,7 +39,7 @@ while read -r count code; do
     echo "debt:   Prefer setting '${threshold[$name]}' to the value you enforced before, and delete the line." >&2
   fi
 done <<<"$hits"
-scripts/lints.sh
+.config/scripts/lints.sh
 echo "debt: $(grep -cE '^[a-z]' lints.toml || true) lints listed in lints.toml" >&2
 if command -v cargo-deny >/dev/null && ! just deny >/dev/null 2>&1; then
   ids=$(just deny 2>&1 | grep -oE 'RUSTSEC-[0-9]{4}-[0-9]{4}' | sort -u || true)

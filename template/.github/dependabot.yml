@@ -7,6 +7,12 @@ updates:
     cooldown: { default-days: 3 }
     commit-message: { prefix: build, include: scope } # build(deps): bump ...
     groups: { cargo: { patterns: ["*"] } }
+  - package-ecosystem: cargo
+    directory: /fuzz # its own lockfile, so nightly fuzzing builds pinned versions
+    schedule: { interval: weekly }
+    cooldown: { default-days: 3 }
+    commit-message: { prefix: build, include: scope } # build(deps): bump ...
+    groups: { cargo-fuzz: { patterns: ["*"] } }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }

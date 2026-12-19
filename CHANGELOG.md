@@ -16,13 +16,15 @@
 - `just deny` says which template tables `deny.toml` replaces; `just dup` lists clones only on failure.
 - README: adoption steps, which files are kept, `core.hooksPath`, excluded crates, clippy.toml keys to merge, typos has no baseline, workspace vs per-crate tests, upgrading.
 
+- Review fixes: a stub `project.just` stays in the template, so `copier update` no longer deletes a project's `project.just`; `lefthook.yml` is project-owned and extends template-owned `.config/lefthook.yml`; the scripts moved to `.config/scripts/` and the nextest CI profile was dropped, so adopting overwrites nothing a project already has there; docs-only pull requests still run `wiring` and `typos`; `env-check` reads decorators after a value; pre-push lints a root package's `src/` and lints the workspace without `origin/main`; `fuzz/Cargo.lock` is committed; `Telemetry` debug output hides an endpoint password; dhat's allocator stays out of test builds.
+
 ### Added
 - Errors: one convention (`thiserror` per library crate, `anyhow` only in binaries), enforced by a `deny.toml` wrapper.
 - `crates/telemetry`: one call sets up `tracing` (readable in dev, JSON in release), `metrics` with a Prometheus endpoint, and OpenTelemetry OTLP/HTTP export behind the `otel` feature, off by default. Profiling docs and recipes for samply, dhat and tokio-console; a `profiling` profile.
 - Coverage floor (80%) on changed lines: `just cover` (cargo-llvm-cov + diff-cover), a CI job on pull requests.
 - Fuzzing: `fuzz/` with a cargo-fuzz target, `just fuzz`, nightly workflow.
 - Mutation testing: `just mutants` (cargo-mutants), nightly workflow, `just mutants-diff` for a branch.
-- Tests run on cargo-nextest, doctests with `cargo test --doc`; `.config/nextest.toml` CI profile.
+- Tests run on cargo-nextest (`--no-fail-fast`), doctests with `cargo test --doc`.
 - Release profile: thin LTO, one codegen unit, debuginfo stripped.
 - Secrets: `crates/config` reads `NAME` or a mounted `NAME_FILE`, secrets as `secrecy::SecretString`; `.env.schema` for Varlock (pinned 1.26.0, `just run`) with each person's values in a git-ignored `.env.local`; plain environment variables need no Varlock; `just env-check` rejects a secret value in the schema; `docs/starter/secrets.md`.
 

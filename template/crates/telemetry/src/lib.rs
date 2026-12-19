@@ -13,7 +13,8 @@
 //! - Logs: `tracing`, filtered by `LOG_FILTER`, readable lines in debug builds and JSON lines in
 //!   release builds (`LOG_FORMAT` overrides).
 //! - Metrics: the `metrics` macros; with `METRICS_ADDR` set, Prometheus scrapes
-//!   `http://METRICS_ADDR/metrics`.
+//!   `http://METRICS_ADDR/metrics`. The endpoint has no authentication: bind it to `127.0.0.1` or
+//!   a private network, never a public interface.
 //! - Traces: with the `otel` feature and `OTEL_EXPORTER_OTLP_ENDPOINT` set, spans are exported
 //!   over OTLP/HTTP. Off by default.
 

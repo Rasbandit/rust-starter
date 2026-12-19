@@ -1,0 +1,14 @@
+# Template-owned (copier update overwrites it). lefthook.yml extends it; add your own hooks there.
+pre-commit:
+  jobs:
+    - name: fmt
+      run: cargo fmt --all --check
+    - name: gitleaks
+      run: .config/scripts/gitleaks-staged.sh
+pre-push:
+  jobs:
+    - name: lint changed crates
+      run: .config/scripts/lint-changed.sh --shared-all
+commit-msg:
+  jobs:
+    - run: .config/scripts/commit-msg.sh {1}

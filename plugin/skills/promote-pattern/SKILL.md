@@ -9,7 +9,7 @@ Pick the first form that fits:
 
 1. Lint or ban: `template/.config/lints.toml`, or a ban in `template/clippy.toml` (new projects only; tell existing projects to add it).
 2. Gate: a recipe in `template/.config/starter.just` and a job in `.github/workflows/rust-ci.yml`.
-3. Hook: a script in `template/scripts/` called from `template/lefthook.yml`, or `template/.claude/settings.json.jinja` (project-owned once written: tell existing projects to merge it).
+3. Hook: a script in `template/.config/scripts/` called from `template/lefthook.yml`, or `template/.claude/settings.json.jinja` (project-owned once written: tell existing projects to merge it).
 4. Skill: `plugin/skills/`.
 5. One line in `template/docs/starter/rules.md`.
 

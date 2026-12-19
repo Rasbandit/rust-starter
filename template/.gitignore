@@ -9,6 +9,5 @@ lefthook-local.yml
 /fuzz/corpus
 /fuzz/artifacts
 /fuzz/coverage
-/fuzz/Cargo.lock
 /mutants.out*
 dhat-heap.json

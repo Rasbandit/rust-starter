@@ -5,7 +5,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(mktemp -d)
 [[ -n ${KEEP:-} ]] || trap 'rm -rf "$out" "$out.old" "$out.min" "$out.adopt"' EXIT
-shellcheck "$here"/check.sh "$here"/template/scripts/*.sh "$here"/template/.claude/hooks/*.sh
+shellcheck "$here"/check.sh "$here"/template/.config/scripts/*.sh "$here"/template/.claude/hooks/*.sh
 actionlint "$here"/.github/workflows/*.yml
 jq -e . "$here"/.claude-plugin/marketplace.json "$here"/plugin/.claude-plugin/plugin.json >/dev/null
 die() { echo "FAIL: $*" >&2; exit 1; }
@@ -55,6 +55,7 @@ grep -qF "group: \${{ github.workflow }}-\${{ github.ref }}" .github/workflows/r
   || die "the concurrency group must carry the workflow name, apart from the project's own workflows"
 echo "ok: settings deny bypasses and .env.local reads; the CI concurrency group is per workflow"
 
+git ls-files --error-unmatch fuzz/Cargo.lock >/dev/null || die "fuzz/Cargo.lock is not committed (nightly fuzzing would float)"
 echo "== clean project passes every gate"
 just check
 just secrets
@@ -104,13 +105,15 @@ printf 'token = "ghp_%s"\n' "$(head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z
 git add leak.txt
 rejects "leaks found" lefthook run pre-commit --no-auto-install
 mkdir -p "$log.bin" && ln -sf "$(command -v bash)" "$log.bin/bash"
-PATH="$log.bin" scripts/gitleaks-staged.sh 2>"$log" || die "pre-commit failed without gitleaks"
+PATH="$log.bin" .config/scripts/gitleaks-staged.sh 2>"$log" || die "pre-commit failed without gitleaks"
 grep -q "CI still scans" "$log" || die "no warning when gitleaks is missing"
 echo "ok: without gitleaks the pre-commit scan warns and passes"
 reset "$init"
 
 echo "== 7 settings and secrets"
 sed -i 's/^API_TOKEN=$/API_TOKEN=tok-real-value/' .env.schema
+rejects "sensitive items must have no value" just env-check; reset "$init"
+sed -i 's/^LOG_FILTER=info$/LOG_FILTER=info # @sensitive/' .env.schema
 rejects "sensitive items must have no value" just env-check; reset "$init"
 sed -i '/^\.env/d' .gitignore
 rejects "must ignore .env.local" just wiring; reset "$init"
@@ -134,26 +137,26 @@ else
 fi
 
 echo "== 8 commit messages"
-commit "feat: add login" && scripts/commit-msg.sh --range "$init" HEAD
+commit "feat: add login" && .config/scripts/commit-msg.sh --range "$init" HEAD
 commit "Added login"
-rejects "bad commit subject" scripts/commit-msg.sh --range "$init" HEAD
-echo "feat: add login" > msg && scripts/commit-msg.sh msg
+rejects "bad commit subject" .config/scripts/commit-msg.sh --range "$init" HEAD
+echo "feat: add login" > msg && .config/scripts/commit-msg.sh msg
 echo "Added login" > msg
-rejects "bad commit subject" scripts/commit-msg.sh msg
+rejects "bad commit subject" .config/scripts/commit-msg.sh msg
 echo "feat: add login with a subject that runs past fifty chars" > msg
-rejects "bad commit subject" scripts/commit-msg.sh msg
+rejects "bad commit subject" .config/scripts/commit-msg.sh msg
 reset "$init"
 bump="build(deps): bump tracing-subscriber from 0.3.18 to 0.3.19"
 git -c commit.gpgsign=false commit -q --allow-empty --author "dependabot[bot] <bot@example.com>" -m "$bump"
 commit 'Revert "feat: add login with a long enough subject"'
-scripts/commit-msg.sh --range "$init" HEAD
+.config/scripts/commit-msg.sh --range "$init" HEAD
 echo "ok: a Dependabot subject and a git revert subject pass in CI"
 commit "$bump"
-rejects "bad commit subject" scripts/commit-msg.sh --range "$init" HEAD; reset "$init"
+rejects "bad commit subject" .config/scripts/commit-msg.sh --range "$init" HEAD; reset "$init"
 commit 'Revert "anything at all"'
-rejects "bad commit subject" scripts/commit-msg.sh --range "$init" HEAD; reset "$init"
+rejects "bad commit subject" .config/scripts/commit-msg.sh --range "$init" HEAD; reset "$init"
 commit "Merge whatever I want"
-rejects "bad commit subject" scripts/commit-msg.sh --range "$init" HEAD; reset "$init"
+rejects "bad commit subject" .config/scripts/commit-msg.sh --range "$init" HEAD; reset "$init"
 
 echo "== 9 template-owned and project-owned files"
 sed -i 's/^rust.unsafe_code = "forbid"/rust.unsafe_code = "allow"/' Cargo.toml
@@ -203,6 +206,9 @@ adopt="$out.adopt" && mkdir -p "$adopt/.github/workflows" "$adopt/.claude"
   printf '# Our rules\n' > AGENTS.md; printf '@AGENTS.md\n' > CLAUDE.md; printf 'build:\n    echo ours\n' > justfile
   printf 'target\n' > .gitignore; printf '[toolchain]\nchannel = "1.100.0"\ntargets = ["wasm32-unknown-unknown"]\n' > rust-toolchain.toml
   printf 'max_width = 120\n' > rustfmt.toml; printf '{ "hooks": {} }\n' > .claude/settings.json
+  mkdir -p .config scripts && printf '[profile.default]\nslow-timeout = "1m"\n' > .config/nextest.toml
+  printf 'pre-commit:\n  jobs:\n    - run: echo ours\n' > lefthook.yml
+  printf '#!/bin/sh\necho ours\n' > scripts/commit-msg.sh
   printf 'version: 2\nupdates: []\n' > .github/dependabot.yml
   printf 'name: ci\non: push\nconcurrency: { group: "ci-%s" }\njobs: {}\n' "\${{ github.ref }}" > .github/workflows/ci.yml
   git init -q -b main && git add -A && git -c commit.gpgsign=false commit -qm "feat: ours"
@@ -210,10 +216,12 @@ adopt="$out.adopt" && mkdir -p "$adopt/.github/workflows" "$adopt/.claude"
   git diff --exit-code || die "adopting overwrote a project file"
   for f in crates fuzz docs/brief.md; do [[ ! -e $f ]] || die "adopting wrote $f"; done
   [[ -f .config/starter.just && -f .github/workflows/rust-starter.yml ]] || die "adopting skipped template files"
-  rejects "justfile must contain: import '.config/starter.just'" scripts/wiring-check.sh
-  if ! grep -q "link docs/starter/rules.md" "$log" || ! grep -q "must ignore .env.local" "$log"; then die "wiring did not list every gap"; fi
+  rejects "justfile must contain: import '.config/starter.just'" .config/scripts/wiring-check.sh
+  for gap in "link docs/starter/rules.md" "must ignore .env.local" "lefthook.yml must extend"; do
+    grep -q "$gap" "$log" || die "wiring did not list: $gap"
+  done
 )
-echo "ok: adopting keeps AGENTS.md, justfile, ci.yml, toolchain, settings; no sample crates; wiring lists what to connect"
+echo "ok: adopting keeps AGENTS.md, justfile, lefthook.yml, scripts/, nextest.toml, ci.yml, toolchain, settings; no sample crates; wiring lists what to connect"
 
 echo "== 9b copier update from the first release (ea66d1c), and adoption with an existing deny.toml"
 old="$out.old" && mkdir "$old"
@@ -225,12 +233,13 @@ old="$out.old" && mkdir "$old"
   uvx copier update --quiet --defaults --vcs-ref=HEAD
   grep -q '^\[licenses\]' deny.toml || die "test setup: the old deny.toml should keep its own tables"
   [[ ! -e .github/workflows/ci.yml ]] || die "copier update left the old template ci.yml next to rust-starter.yml"
-  rejects "justfile must contain: import '.config/starter.just'" scripts/wiring-check.sh
+  rejects "justfile must contain: import '.config/starter.just'" .config/scripts/wiring-check.sh
   # The migration the CHANGELOG describes: the new justfile, the rules link, the .gitignore lines.
   cp "$here/template/justfile" justfile
   printf '\nRead docs/starter/rules.md.\n' >> AGENTS.md
   printf '.env.local\n.env.*.local\n' >> .gitignore
-  scripts/wiring-check.sh
+  cp "$here/template/lefthook.yml" lefthook.yml
+  .config/scripts/wiring-check.sh
   rejects "run 'just lints'" just lints-check
   just lints
   grep -q '^[a-z]' lints.toml && die "lints moved from the old Cargo.toml duplicate the template: $(cat lints.toml)"
@@ -239,6 +248,20 @@ old="$out.old" && mkdir "$old"
   rejects "set rust-version" just msrv
 )
 echo "ok: an old project updates; its lints move, its deny.toml tables win, msrv says what is missing"
+
+echo "== 9d copier update from the previous release (1eebbc8) keeps an edited project.just"
+mkdir "$out.old/prev"
+(
+  cd "$out.old/prev"
+  uvx copier copy --quiet --defaults --vcs-ref=1eebbc8 -d project_name=demo "$here" .
+  printf 'hello:\n    echo hello\n' >> project.just
+  git init -q -b main && git add -A && git -c commit.gpgsign=false commit -qm "feat: init"
+  uvx copier update --quiet --defaults --vcs-ref=HEAD
+  grep -q '^hello:' project.just || die "copier update deleted or reset project.just"
+  [[ ! -e scripts/lints.sh ]] || die "copier update left the old scripts/ copies"
+  rejects "lefthook.yml must extend" .config/scripts/wiring-check.sh
+)
+echo "ok: an update from the previous release keeps project.just and lists the lefthook.yml migration"
 
 echo "== 9c copier update keeps the sample crates, fuzz/ and docs/brief.md a first copy wrote"
 (
@@ -272,9 +295,23 @@ echo '# a shared change' >> lints.toml
 if ! hook 2>"$log" || ! grep -q "shared files changed (lints.toml" "$log" || grep -q "cargo clippy" "$log"; then
   cat "$log"; die "a shared change made the Stop hook lint the workspace"
 fi
-says '^lint-changed: cargo clippy --workspace$' scripts/lint-changed.sh --shared-all || die "pre-push did not lint the workspace"
+says '^lint-changed: cargo clippy --workspace$' .config/scripts/lint-changed.sh --shared-all || die "pre-push did not lint the workspace"
 echo "ok: a shared change: the Stop hook says to run just lint; pre-push lints the workspace"
 git update-ref -d refs/remotes/origin/main; reset "$init"
+says '^lint-changed: no origin/main: cargo clippy --workspace$' .config/scripts/lint-changed.sh --shared-all \
+  || { cat "$log"; die "without origin/main pre-push did not lint the workspace"; }
+single="$out.old/single" && mkdir -p "$single/src" "$single/.config"
+cp -r .config/scripts "$single/.config/"
+(
+  cd "$single"
+  printf '[package]\nname = "single"\nversion = "0.1.0"\nedition = "2024"\n' > Cargo.toml
+  echo '//! Single.' > src/lib.rs && cargo generate-lockfile -q --offline
+  git init -q -b main && git add -A && git -c commit.gpgsign=false commit -qm "feat: init"
+  git update-ref refs/remotes/origin/main HEAD
+  echo 'fn unused_helper() {}' >> src/lib.rs
+  rejects "never used" .config/scripts/lint-changed.sh
+)
+echo "ok: without origin/main pre-push lints the workspace; a root package's src/ change is linted"
 
 echo "== 13 debt mode"
 just debt && git diff --exit-code lints.toml

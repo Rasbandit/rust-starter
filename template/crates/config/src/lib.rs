@@ -90,7 +90,7 @@ impl LogFormat {
 }
 
 /// Settings for logs, metrics and traces (the telemetry crate reads them).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Telemetry {
     /// `LOG_FILTER`, default `info`.
     pub log_filter: String,
@@ -100,6 +100,30 @@ pub struct Telemetry {
     pub metrics_addr: Option<SocketAddr>,
     /// `OTEL_EXPORTER_OTLP_ENDPOINT`; `None` exports no traces.
     pub otlp_endpoint: Option<String>,
+}
+
+/// Prints a user and password in the endpoint URL as `[REDACTED]`.
+impl std::fmt::Debug for Telemetry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Telemetry")
+            .field("log_filter", &self.log_filter)
+            .field("log_format", &self.log_format)
+            .field("metrics_addr", &self.metrics_addr)
+            .field("otlp_endpoint", &self.otlp_endpoint.as_deref().map(without_userinfo))
+            .finish()
+    }
+}
+
+/// `url` with any `user:password@` before the host replaced by `[REDACTED]@`.
+fn without_userinfo(url: &str) -> String {
+    let start = url.find("://").map_or(0, |i| i + 3);
+    let rest = url.get(start..).unwrap_or_default();
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let scheme = url.get(..start).unwrap_or_default();
+    rest.get(..host_end).and_then(|authority| authority.rfind('@')).map_or_else(
+        || url.to_owned(),
+        |at| format!("{scheme}[REDACTED]{}", rest.get(at..).unwrap_or_default()),
+    )
 }
 
 /// Every setting the app reads.
@@ -258,6 +282,20 @@ mod tests {
         let shown = format!("{c:?}");
         assert!(!shown.contains("tok-123"), "{shown}");
         assert!(shown.contains("REDACTED"), "{shown}");
+    }
+
+    #[test]
+    fn an_endpoint_password_never_prints() {
+        let c = from(&[(
+            OTEL_EXPORTER_OTLP_ENDPOINT,
+            "https://user:pw-123@otel.example:4318/v1?k=a@b",
+        )])
+        .unwrap();
+        let shown = format!("{c:?}");
+        assert!(!shown.contains("pw-123") && !shown.contains("user:"), "{shown}");
+        assert!(shown.contains("https://[REDACTED]@otel.example:4318/v1?k=a@b"), "{shown}");
+        assert_eq!(without_userinfo("http://localhost:4318/a@b"), "http://localhost:4318/a@b");
+        assert_eq!(without_userinfo("u@host"), "[REDACTED]@host");
     }
 
     #[test]

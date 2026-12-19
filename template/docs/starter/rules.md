@@ -23,7 +23,7 @@ Template-owned: `copier update` overwrites this file. Project rules go in `AGENT
 - Exceptions are `#[expect(lint, reason = "...")]`, never `#[allow]`.
 
 ## Gates
-- Warnings are errors. Do not loosen a lint or a gate, and do not edit template-owned files (`.config/`, `scripts/`, `docs/starter/`, `lefthook.yml`, `.claude/hooks/`); ask.
+- Warnings are errors. Do not loosen a lint or a gate, and do not edit template-owned files (`.config/`, `docs/starter/`, `.claude/hooks/`), or weaken `lefthook.yml` or `justfile` recipes; ask.
 - `just check` must pass before work is done. It runs every gate and lists the ones that failed. The Stop hook lints the crates you changed; it lets you stop on a second try, so a red lint there is still your work to fix.
 - Changed lines need tests: `just cover` fails below the coverage floor on the lines this branch changed.
 - Every crate has `[lints] workspace = true` (`just lints-check` fails otherwise).

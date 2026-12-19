@@ -1,4 +1,0 @@
-# cargo-nextest settings (https://nexte.st). Template-owned. CI sets NEXTEST_PROFILE=ci.
-[profile.ci]
-# Report every failing test, not only the first.
-fail-fast = false
