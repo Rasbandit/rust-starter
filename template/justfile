@@ -1,0 +1,27 @@
+export CARGO_BUILD_WARNINGS := "deny"
+
+default: check
+
+setup:
+    lefthook install
+
+check: fmt-check lint test doc deny typos
+
+fmt-check:
+    cargo fmt --all --check
+
+lint:
+    cargo clippy --workspace --all-targets --all-features -- -D warnings
+    cargo clippy --workspace --all-targets -- -D warnings
+
+test:
+    cargo test --workspace
+
+doc:
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
+
+deny:
+    cargo deny check
+
+typos:
+    typos

@@ -1,0 +1,35 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(git commit --no-verify*)",
+      "Bash(git commit * --no-verify*)",
+      "Bash(git push --no-verify*)",
+      "Bash(git push * --no-verify*)"
+    ],
+    "ask": [
+      "Edit(/Cargo.toml)",
+      "Edit(/clippy.toml)",
+      "Edit(/deny.toml)",
+      "Edit(/justfile)",
+      "Edit(/lefthook.yml)",
+      "Edit(/.claude/settings.json)",
+      "Edit(/.github/workflows/**)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "cat \"$CLAUDE_PROJECT_DIR/docs/shared-modules.md\"" }] }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [{ "type": "command", "command": "f=$(jq -r '.tool_input.file_path // empty'); case \"$f\" in *.rs) rustfmt --edition 2024 \"$f\" >&2 || exit 2;; esac" }]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [{ "type": "command", "command": "jq -e '.stop_hook_active == true' >/dev/null || { cd \"$CLAUDE_PROJECT_DIR\" && if git status --porcelain | grep -qE '\\.rs$|Cargo\\.toml$'; then cargo clippy --workspace --all-targets -- -D warnings >&2 || exit 2; fi; }" }]
+      }
+    ]
+  }
+}
