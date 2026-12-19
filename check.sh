@@ -301,7 +301,7 @@ git update-ref -d refs/remotes/origin/main; reset "$init"
 says '^lint-changed: no origin/main: cargo clippy --workspace$' .config/scripts/lint-changed.sh --shared-all \
   || { cat "$log"; die "without origin/main pre-push did not lint the workspace"; }
 single="$out.old/single" && mkdir -p "$single/src" "$single/.config"
-cp -r .config/scripts "$single/.config/"
+cp -R .config/scripts "$single/.config/"
 (
   cd "$single"
   printf '[package]\nname = "single"\nversion = "0.1.0"\nedition = "2024"\n\n[workspace]\n' > Cargo.toml

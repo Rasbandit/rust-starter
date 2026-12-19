@@ -16,7 +16,7 @@
 - `just deny` says which template tables `deny.toml` replaces; `just dup` lists clones only on failure.
 - README: adoption steps, which files are kept, `core.hooksPath`, excluded crates, clippy.toml keys to merge, typos has no baseline, workspace vs per-crate tests, upgrading.
 
-- Review fixes: a stub `project.just` stays in the template, so `copier update` no longer deletes a project's `project.just`; `lefthook.yml` is project-owned and extends template-owned `.config/lefthook.yml`; the scripts moved to `.config/scripts/` and the nextest CI profile was dropped, so adopting overwrites nothing a project already has there; docs-only pull requests still run `wiring` and `typos`; `env-check` reads decorators after a value; pre-push lints a root package's `src/` and lints the workspace without `origin/main`; `fuzz/Cargo.lock` is committed; `Telemetry` debug output hides an endpoint password; dhat's allocator stays out of test builds.
+- Review fixes: a stub `project.just` stays in the template, so `copier update` no longer deletes a project's `project.just`; `lefthook.yml` is project-owned and extends template-owned `.config/lefthook.yml`; the scripts moved to `.config/scripts/` and the nextest CI profile was dropped, so adopting overwrites nothing a project already has there; docs-only pull requests still run `wiring` and `typos`; `env-check` reads decorators after a value; pre-push lints a root package's `src/` and lints the workspace without `origin/main`; `fuzz/Cargo.lock` is committed; `Telemetry` debug output hides an endpoint password.
 
 ### Added
 - Errors: one convention (`thiserror` per library crate, `anyhow` only in binaries), enforced by a `deny.toml` wrapper.
