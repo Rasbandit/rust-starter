@@ -17,8 +17,19 @@ stray=$(awk -v m="$marker" 'f && !/^(\[workspace\.lints\]|[a-z][a-z0-9_.-]* = .*
 
 # Lint tables above the marker, as dotted lines (`clippy.name = "level"`).
 above=$(awk -v m="$marker" '$0 == m { exit } { print }' Cargo.toml)
-moved=$(awk '/^\[/ { sec = ""; if ($0 == "[workspace.lints]") sec = "-"; else if ($0 ~ /^\[workspace\.lints\.[a-z]+\]$/) sec = substr($0, 18, length($0) - 18); next }
-  sec != "" && /^[a-z]/ { print (sec == "-" ? "" : sec ".") $0 }' <<<"$above")
+# One matcher for lint table headers, trailing comment allowed. Inside such a table only
+# blank lines, comments and one-line `key = value` entries are understood; anything else stops
+# the script before it writes, so nothing is lost.
+header='^\[workspace\.lints(\.[a-z]+)?\][[:space:]]*(#.*)?$'
+moved=$(H=$header awk '
+  /^[[:space:]]*\[/ { sec = ""; if ($0 ~ ENVIRON["H"]) { sec = $0; sub(/\].*/, "", sec); sub(/^\[workspace\.lints\.?/, "", sec) ; sec = sec == "" ? "-" : sec }
+    else if ($0 ~ /^[[:space:]]*\[workspace\.lints/) { print "BAD " $0; exit }
+    next }
+  sec == "" || /^[[:space:]]*(#.*)?$/ { next }
+  /^[a-z][a-z0-9_.-]* = / && gsub(/[[{]/, "&") == gsub(/[]}]/, "&") { print (sec == "-" ? "" : sec ".") $0; next }
+  { print "BAD " $0; exit }' <<<"$above")
+bad=$(grep -m1 '^BAD ' <<<"$moved" || true)
+[[ -z $bad ]] || fail "Cargo.toml: cannot move '${bad#BAD }' into lints.toml; move that table there by hand"
 if [[ -n $moved ]]; then
   [[ $check != --check ]] || fail "Cargo.toml has its own [workspace.lints] tables: run 'just lints' to move them to lints.toml"
   norm() { sed -E 's/[[:space:]]*#.*//; s/[[:space:]]+/ /g' "$@"; }
@@ -29,7 +40,7 @@ if [[ -n $moved ]]; then
     grep -qxF "$n" "$known" || grep -qxF "$key" "$known" || echo "$line" >> lints.toml
   done <<<"$moved"
   rm "$known"
-  above=$(awk '/^\[/ { skip = ($0 == "[workspace.lints]" || $0 ~ /^\[workspace\.lints\./) } !skip' <<<"$above")
+  above=$(H=$header awk '/^[[:space:]]*\[/ { skip = ($0 ~ ENVIRON["H"]) } !skip' <<<"$above")
 fi
 
 want=$(
