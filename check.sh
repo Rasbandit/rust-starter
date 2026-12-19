@@ -4,7 +4,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(mktemp -d)
-[[ -n ${KEEP:-} ]] || trap 'rm -rf "$out" "$out.old"' EXIT
+[[ -n ${KEEP:-} ]] || trap 'rm -rf "$out" "$out.old" "$out.min"' EXIT
 shellcheck "$here"/check.sh "$here"/template/scripts/*.sh "$here"/template/.claude/hooks/*.sh
 actionlint "$here"/.github/workflows/*.yml
 jq -e . "$here"/.claude-plugin/marketplace.json "$here"/plugin/.claude-plugin/plugin.json >/dev/null
@@ -39,6 +39,11 @@ unpinned "$here"/.github/workflows/*.yml .github/workflows/*.yml && die "unpinne
 printf '    steps:\n      - uses: Swatinem/rust-cache@v2\n' > "$log.yml"
 unpinned "$log.yml" >/dev/null || die "the pin check accepted a tag"
 echo "ok: all pinned; the check rejects a tag"
+min=$(sed -n 's/^_min_copier_version: "\(.*\)"/\1/p' "$here/copier.yml")
+uvx "copier@$min" copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$here" "$out.old"
+unpinned "$out.old"/.github/workflows/ci.yml && die "copier $min does not pin the shared workflow"
+mv "$out.old" "$out.min"
+echo "ok: the declared minimum copier ($min) pins the shared workflow"
 jq -e '.permissions.deny | index("Bash(LEFTHOOK=0 *)") and index("Bash(git -c core.hooksPath*)")' .claude/settings.json >/dev/null \
   || die "hook bypasses are not denied"
 
@@ -89,9 +94,16 @@ echo "Added login" > msg
 rejects "bad commit subject" scripts/commit-msg.sh msg
 echo "feat: add login with a subject that runs past fifty chars" > msg
 rejects "bad commit subject" scripts/commit-msg.sh msg
-echo "build(deps): bump tracing-subscriber from 0.3.18 to 0.3.19" > msg && scripts/commit-msg.sh msg
-echo "ok: a Dependabot subject passes"
 reset "$init"
+bump="build(deps): bump tracing-subscriber from 0.3.18 to 0.3.19"
+git -c commit.gpgsign=false commit -q --allow-empty --author "dependabot[bot] <bot@example.com>" -m "$bump"
+commit 'Revert "feat: add login with a long enough subject"'
+scripts/commit-msg.sh --range "$init" HEAD
+echo "ok: a Dependabot subject and a git revert subject pass in CI"
+commit "$bump"
+rejects "bad commit subject" scripts/commit-msg.sh --range "$init" HEAD; reset "$init"
+commit 'Revert "anything at all"'
+rejects "bad commit subject" scripts/commit-msg.sh --range "$init" HEAD; reset "$init"
 commit "Merge whatever I want"
 rejects "bad commit subject" scripts/commit-msg.sh --range "$init" HEAD; reset "$init"
 
@@ -109,6 +121,19 @@ cp Cargo.toml Cargo.toml.want && just lints
 cmp Cargo.toml Cargo.toml.want || die "just lints rewrote content above its block"
 echo "ok: just lints keeps everything above its block, blank lines included"
 reset "$init"
+above() { awk -v t="$1" '/^\[workspace.dependencies\]/ { printf "%s\n\n", t } { print }' Cargo.toml > Cargo.new && mv Cargo.new Cargo.toml; }
+above $'[workspace.lints.rust]\nmissing_docs = "warn"\n[workspace.lints.clippy] # ours\nprint_stdout = "deny"'
+just lints && just lints-check
+grep -qx 'clippy.print_stdout = "deny"' lints.toml || die "just lints dropped a lint under a commented header"
+echo "ok: lints under a header with a comment move to lints.toml"
+reset "$init"
+above $'[workspace.lints.rust]\nunexpected_cfgs = { level = "warn", check-cfg = [\n  "cfg(x)",\n] }'
+cp Cargo.toml Cargo.toml.want
+rejects "cannot move" just lints
+{ cmp Cargo.toml Cargo.toml.want && git diff --exit-code lints.toml; } || die "just lints wrote after refusing"
+reset "$init"
+above $'[workspace.lints.clippy]\n  print_stdout = "deny"'
+rejects "cannot move" just lints; reset "$init"
 echo 'rust.missing_docs = "deny"' >> lints.toml && just lints
 echo '# mine' | tee -a clippy.toml deny.toml docs/shared-modules.md crates/app/Cargo.toml >/dev/null
 echo 'local edit' >> AGENTS.md && commit "chore: local edits"

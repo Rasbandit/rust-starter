@@ -18,6 +18,7 @@
 - Review fixes: `just lints-check` requires `[lints] workspace = true` in every crate; `just lints` refuses to drop content after its block and keeps blank lines; it moves old `[workspace.lints]` tables into `lints.toml`; a `deny.toml` table replaces the template's; `copier update` from 0.1.0 is tested.
 - Dependabot subjects `build(deps): bump ...` pass the commit check; merge-like subjects no longer bypass it in CI.
 - Third-party actions pinned to SHAs, downloads checksummed; projects call the shared workflow at the starter commit they were rendered from.
+- `just lints` reads lint table headers with comments and refuses, writing nothing, on lines it cannot move; copier 9.15.0 or newer is required (the shared workflow pin); `Revert "<valid subject>"` passes; only dependabot[bot] may exceed 50 chars.
 - jscpd scans the whole repo, not only `crates/`; two more hook bypasses denied.
 
 ## 0.1.0
