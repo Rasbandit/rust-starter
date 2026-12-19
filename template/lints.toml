@@ -1,0 +1,3 @@
+# Project-owned: `copier update` never touches it. Same format as .config/lints.toml.
+# Debt (scripts/debt.sh): lints the code failed on adoption, with the hit count then.
+# Remove a line and fix its hits; add none by hand.

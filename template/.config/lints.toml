@@ -1,0 +1,22 @@
+# Template-owned (copier update overwrites it). Your additions and debt: lints.toml.
+# `just lints` writes both into Cargo.toml; a key in lints.toml wins.
+rust.unsafe_code = "forbid"
+rust.rust_2018_idioms = { level = "deny", priority = -1 }
+rust.unreachable_pub = "deny"
+rust.unused_qualifications = "deny"
+clippy.all = { level = "deny", priority = -1 }
+clippy.pedantic = { level = "deny", priority = -1 }
+clippy.nursery = { level = "deny", priority = -1 }
+clippy.cargo = { level = "deny", priority = -1 }
+clippy.cargo_common_metadata = "allow" # nothing here is published
+clippy.redundant_pub_crate = "allow" # contradicts unreachable_pub
+clippy.unwrap_used = "deny"
+clippy.expect_used = "deny"
+clippy.panic = "deny"
+clippy.indexing_slicing = "deny"
+clippy.dbg_macro = "deny"
+clippy.todo = "deny"
+clippy.unimplemented = "deny"
+# Exceptions are `#[expect(..., reason = "...")]`, which fails once it is no longer needed.
+clippy.allow_attributes = "deny"
+clippy.allow_attributes_without_reason = "deny"
