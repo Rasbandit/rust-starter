@@ -35,8 +35,11 @@ doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
 
 # Licenses, advisories, sources, and crate boundaries (bans with wrappers).
+# A table in deny.toml replaces the same table in .config/deny.toml.
 deny:
-    mkdir -p target && cat .config/deny.toml deny.toml > target/deny.toml
+    mkdir -p target
+    awk 'FILENAME == ARGV[1] { if (/^\[/) own[$0] = 1; next } /^\[/ { skip = ($0 in own) } !skip' deny.toml .config/deny.toml > target/deny.toml
+    cat deny.toml >> target/deny.toml
     cargo deny --config target/deny.toml check
 
 # Unused dependencies. Unused code fails `lint` (dead_code, unreachable_pub).
@@ -49,7 +52,7 @@ dup:
     set -euo pipefail
     mode=(--exit-code)
     if git rev-parse -q --verify origin/main >/dev/null; then mode=(--baseline-from-ref origin/main --fail-on-new-clones); fi
-    npx --yes jscpd@5.4.4 --config .config/jscpd.json crates "${mode[@]}"
+    npx --yes jscpd@5.4.4 --config .config/jscpd.json . "${mode[@]}"
 
 typos:
     typos
@@ -59,7 +62,12 @@ secrets:
 
 # Build with exactly the declared minimum Rust version.
 msrv:
-    v=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml) && rustup toolchain install --profile minimal --no-self-update "$v" && cargo "+$v" check --workspace --all-targets --all-features --locked
+    #!/usr/bin/env bash
+    set -euo pipefail
+    v=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+    [[ -n $v ]] || { echo 'set rust-version in [workspace.package] of Cargo.toml' >&2; exit 1; }
+    rustup toolchain install --profile minimal --no-self-update "$v"
+    cargo "+$v" check --workspace --all-targets --all-features --locked
 
 commits base head:
     scripts/commit-msg.sh --range {{base}} {{head}}
