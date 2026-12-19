@@ -14,21 +14,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { fetch-depth: 0 }
-      - uses: astral-sh/setup-uv@v7
-      - uses: Swatinem/rust-cache@v2
-        with: { workspaces: "${{ runner.temp }}/demo", save-if: "${{ github.ref == 'refs/heads/main' }}" }
-      - uses: taiki-e/install-action@v2
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
         with: { tool: "just,cargo-deny,typos,cargo-shear,shellcheck" }
       - name: Install gitleaks, actionlint and lefthook
         run: |
-          curl -sSfL https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz | sudo tar -xz -C /usr/local/bin actionlint
-          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz | sudo tar -xz -C /usr/local/bin gitleaks
+          curl -sSfLo al.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz && echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  al.tgz" | sha256sum -c - && sudo tar -xzf al.tgz -C /usr/local/bin actionlint
+          curl -sSfLo gl.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz && echo "79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e  gl.tgz" | sha256sum -c - && sudo tar -xzf gl.tgz -C /usr/local/bin gitleaks
           npm install -g lefthook@2
       - run: git config --global user.email ci@example.com && git config --global user.name ci
       - run: ./check.sh
-        env: { DEMO: "${{ runner.temp }}/demo" }
   # The reusable workflow, end to end on a rendered project.
   reusable:
     uses: ./.github/workflows/rust-ci.yml

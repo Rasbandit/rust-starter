@@ -1,4 +1,5 @@
-# Template-owned. The jobs live in the starter: {{ starter_repo }}/.github/workflows/rust-ci.yml
+# Template-owned. The jobs live in the starter: {{ starter_repo }}/.github/workflows/rust-ci.yml,
+# pinned to the starter commit this project was rendered from (copier update moves it).
 name: ci
 on:
   pull_request:
@@ -11,4 +12,4 @@ permissions:
   contents: read
 jobs:
   rust:
-    uses: {{ starter_repo }}/.github/workflows/rust-ci.yml@main
+    uses: {{ starter_repo }}/.github/workflows/rust-ci.yml@{{ _copier_conf.vcs_ref_hash }}
