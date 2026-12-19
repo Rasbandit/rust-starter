@@ -4,10 +4,11 @@ pre-commit:
     - name: fmt
       run: cargo fmt --all --check
     - name: gitleaks
-      run: gitleaks git --pre-commit --staged --redact --no-banner
+      run: scripts/gitleaks-staged.sh
 pre-push:
   jobs:
-    - run: just lint
+    - name: lint changed crates
+      run: scripts/lint-changed.sh --shared-all
 commit-msg:
   jobs:
     - run: scripts/commit-msg.sh {1}

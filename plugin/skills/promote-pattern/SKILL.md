@@ -8,10 +8,10 @@ Work in the starter repo (`_src_path` in `.copier-answers.yml`), on a branch.
 Pick the first form that fits:
 
 1. Lint or ban: `template/.config/lints.toml`, or a ban in `template/clippy.toml` (new projects only; tell existing projects to add it).
-2. Gate: a recipe in `template/justfile` and a job in `.github/workflows/rust-ci.yml`.
-3. Hook: `template/.claude/settings.json.jinja` or `template/lefthook.yml`.
+2. Gate: a recipe in `template/.config/starter.just` and a job in `.github/workflows/rust-ci.yml`.
+3. Hook: a script in `template/scripts/` called from `template/lefthook.yml`, or `template/.claude/settings.json.jinja` (project-owned once written: tell existing projects to merge it).
 4. Skill: `plugin/skills/`.
-5. One line in `template/AGENTS.md`.
+5. One line in `template/docs/starter/rules.md`.
 
 Deduplicate knowledge, not look-alike text: promote only what encodes the same decision.
 

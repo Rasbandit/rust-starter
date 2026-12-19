@@ -1,10 +1,14 @@
 {
+{%- if claude_plugin %}
   "extraKnownMarketplaces": {
     "rust-starter": { "source": { "source": "github", "repo": "{{ starter_repo }}" } }
   },
   "enabledPlugins": { "rust-kit@rust-starter": true },
+{%- endif %}
   "permissions": {
     "deny": [
+      "Read(./.env.local)",
+      "Read(./.env.*.local)",
       "Bash(git commit --no-verify*)",
       "Bash(git commit * --no-verify*)",
       "Bash(git commit -n*)",
@@ -16,6 +20,7 @@
     ],
     "ask": [
       "Edit(/.config/**)",
+      "Edit(/docs/starter/**)",
       "Edit(/scripts/**)",
       "Edit(/lints.toml)",
       "Edit(/clippy.toml)",

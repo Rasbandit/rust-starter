@@ -1,18 +1,41 @@
 _min_copier_version: "9.15.0"
 _subdirectory: template
-# Project-owned: written on first copy, never touched by `copier update`.
-# Everything else is template-owned: change it in the starter, not in the project.
+# The sample crates, fuzz/ and docs/brief.md are written by a first copy only: never when adopting,
+# and never by `copier update`, which would add crates an older project's Cargo.toml cannot build.
+_exclude:
+  - "{% if adopt or _copier_operation == 'update' %}crates{% endif %}"
+  - "{% if adopt or _copier_operation == 'update' %}fuzz{% endif %}"
+  - "{% if adopt or _copier_operation == 'update' %}docs/brief.md{% endif %}"
+  - "~*"
+  - "*.py[co]"
+  - "__pycache__"
+  - ".git"
+  - ".DS_Store"
+# Project-owned: written on first copy when missing, never touched by `copier update` or by
+# `copier copy --overwrite` into an existing project. Everything else is template-owned: change
+# it in the starter, not in the project.
 _skip_if_exists:
+  - AGENTS.md
+  - CLAUDE.md
+  - justfile
+  - project.just
   - Cargo.toml
   - Cargo.lock
   - lints.toml
   - clippy.toml
   - deny.toml
-  - project.just
+  - rust-toolchain.toml
+  - rustfmt.toml
+  - .gitignore
+  - .env.schema
+  - .github/dependabot.yml
+  - .claude/settings.json
   - README.md
   - docs/brief.md
   - docs/shared-modules.md
   - crates/**
+  - fuzz/**
+  - .cargo/mutants.toml
 
 project_name:
   type: str
@@ -24,3 +47,13 @@ starter_repo:
   type: str
   help: GitHub owner/name of the starter (reusable CI and the Claude Code plugin)
   default: Rasbandit/rust-starter
+
+adopt:
+  type: bool
+  help: Adding the starter to an existing project? (skips the sample crates, fuzz/ and docs/brief.md)
+  default: false
+
+claude_plugin:
+  type: bool
+  help: Enable the rust-kit Claude Code plugin? (contributors are asked to trust its marketplace)
+  default: "{{ not adopt }}"

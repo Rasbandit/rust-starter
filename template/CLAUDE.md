@@ -1,2 +1,2 @@
 @AGENTS.md
-@docs/brief.md
+@docs/starter/rules.md

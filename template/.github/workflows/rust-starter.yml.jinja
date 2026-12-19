@@ -1,12 +1,14 @@
 # Template-owned. The jobs live in the starter: {{ starter_repo }}/.github/workflows/rust-ci.yml,
 # pinned to the starter commit this project was rendered from (copier update moves it).
-name: ci
+# Your own CI goes in other workflow files (e.g. ci.yml); copier never touches them.
+name: rust-starter
 on:
   pull_request:
   push:
     branches: [main]
 concurrency:
-  group: ci-{% raw %}${{ github.ref }}{% endraw %}
+  # The workflow name keeps this group apart from your own workflows' groups.
+  group: {% raw %}${{ github.workflow }}-${{ github.ref }}{% endraw %}
   cancel-in-progress: {% raw %}${{ github.ref != 'refs/heads/main' }}{% endraw %}
 permissions:
   contents: read
