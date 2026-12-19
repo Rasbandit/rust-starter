@@ -40,7 +40,7 @@ jobs:
           DOCS: ${{ inputs.docs-only }}
         run: |
           rust=true
-          if [[ -n $BASE ]] && ! git diff --name-only "$BASE...HEAD" | grep -qvE "$DOCS"; then rust=false; fi
+          if [[ -n $BASE ]] && ! grep -qvE "$DOCS" < <(git diff --name-only "$BASE...HEAD"); then rust=false; fi
           echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
   check:
     needs: scope
