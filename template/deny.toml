@@ -6,5 +6,9 @@ multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
 deny = [
+  # Errors (docs/starter/rules.md): libraries return thiserror enums; only binaries use anyhow.
+  { crate = "anyhow", wrappers = ["app"], reason = "library crates return their own thiserror Error" },
+  # Telemetry setup lives in crates/telemetry; other crates use the tracing and metrics macros.
+  { crate = "metrics-exporter-prometheus", wrappers = ["telemetry"], reason = "telemetry::init serves metrics" },
   # { crate = "reqwest", wrappers = ["http"], reason = "HTTP goes through crates/http" },
 ]

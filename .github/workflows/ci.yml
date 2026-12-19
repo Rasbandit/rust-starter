@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 permissions:
   contents: read
@@ -12,18 +12,21 @@ jobs:
   # Every gate, each shown to reject a bad example and accept a clean one.
   gates:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { fetch-depth: 0 }
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
       - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
-        with: { tool: "just,cargo-deny,typos,cargo-shear,shellcheck" }
-      - name: Install gitleaks, actionlint and lefthook
+        with: { tool: "just,cargo-deny,typos,cargo-shear,shellcheck,cargo-nextest,cargo-llvm-cov,cargo-mutants" }
+      - name: Install gitleaks, actionlint, lefthook, varlock, nightly Rust and cargo-fuzz
         run: |
+          rustup toolchain install nightly --profile minimal --no-self-update
+          curl -sSfLo cf.tgz https://github.com/rust-fuzz/cargo-fuzz/releases/download/0.13.2/cargo-fuzz-0.13.2-x86_64-unknown-linux-musl.tar.gz && echo "b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c  cf.tgz" | sha256sum -c - && tar -xzf cf.tgz -C "$HOME/.cargo/bin" cargo-fuzz
           curl -sSfLo al.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz && echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  al.tgz" | sha256sum -c - && sudo tar -xzf al.tgz -C /usr/local/bin actionlint
           curl -sSfLo gl.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz && echo "79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e  gl.tgz" | sha256sum -c - && sudo tar -xzf gl.tgz -C /usr/local/bin gitleaks
           npm install -g lefthook@2
+          curl -sSfLo vl.tgz https://github.com/dmno-dev/varlock/releases/download/varlock@1.26.0/varlock-linux-x64.tar.gz && echo "8800bc47a14b7e4372295ff079b943ee73c5ff95da48be1b08afdcb9b6ceba03  vl.tgz" | sha256sum -c - && sudo tar -xzf vl.tgz -C /usr/local/bin varlock
       - run: git config --global user.email ci@example.com && git config --global user.name ci
       - run: ./check.sh
   # The reusable workflow, end to end on a rendered project.

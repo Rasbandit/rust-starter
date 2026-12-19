@@ -1,7 +1,19 @@
 //! The application.
 
-use std::io::Write as _;
+#[cfg(feature = "dhat-heap")]
+#[global_allocator]
+static ALLOC: dhat::Alloc = dhat::Alloc;
 
-fn main() -> std::io::Result<()> {
-    writeln!(std::io::stdout(), "log filter: {}", config::log_filter())
+fn main() -> anyhow::Result<()> {
+    #[cfg(feature = "dhat-heap")]
+    let _heap = dhat::Profiler::new_heap();
+    let config = config::Config::from_env()?;
+    let _telemetry = telemetry::init(&config.telemetry)?;
+    tracing::info!(
+        format = ?config.telemetry.log_format,
+        api_token_set = config.api_token.is_some(),
+        "started"
+    );
+    metrics::counter!("app_starts_total").increment(1);
+    Ok(())
 }

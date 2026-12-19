@@ -1,0 +1,24 @@
+# Fuzz targets (cargo-fuzz, nightly): `just fuzz`. Its own workspace, so the main build and
+# lints skip it. Add a target per parser or decoder that reads outside input.
+[package]
+name = "fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+config = { path = "../crates/config" }
+libfuzzer-sys = "0.4.13"
+
+[[bin]]
+name = "config_from_lookup"
+path = "fuzz_targets/config_from_lookup.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]
