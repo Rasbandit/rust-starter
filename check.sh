@@ -1,12 +1,126 @@
 #!/usr/bin/env bash
-# Renders the template into a temp dir and runs every gate there.
+# Renders the template into a temp dir and runs every gate there. Each gate is shown to accept
+# the clean project and to reject a bad example. KEEP=1 keeps the temp dir.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(mktemp -d)
-trap 'rm -rf "$out"' EXIT
+[[ -n ${KEEP:-} ]] || trap 'rm -rf "$out"' EXIT
+shellcheck "$here"/check.sh "$here"/template/scripts/*.sh "$here"/template/.claude/hooks/*.sh
+actionlint "$here"/.github/workflows/*.yml
+jq -e . "$here"/.claude-plugin/marketplace.json "$here"/plugin/.claude-plugin/plugin.json >/dev/null
+
 uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$here" "$out"
 cd "$out"
-git init -q && git add -A
-export CARGO_BUILD_WARNINGS=deny
-cargo generate-lockfile -q
+git init -q -b main && git add -A && git -c commit.gpgsign=false commit -qm "feat: init"
+commit() { git add -A && git -c commit.gpgsign=false commit -q --allow-empty -m "$1"; }
+reset() { git reset -q --hard "$1" && git clean -fdq -e target; }
+log=$(mktemp)
+rejects() { # rejects WHY CMD...: CMD must fail on the bad example, saying WHY (output in $log)
+  local why=$1; shift
+  if "$@" >"$log" 2>&1 || ! grep -q "$why" "$log"; then
+    cat "$log"; echo "FAIL: $* did not reject the bad example with '$why'" >&2; exit 1
+  fi
+  echo "ok: $* rejects the bad example: $(grep -m1 "$why" "$log" | cut -c1-90)"
+}
+fn_bad() { printf '%s\n' "$1" >> "$2"; }
+init=$(git rev-parse HEAD)
+dupe=$'pub fn total(xs: &[u64]) -> u64 {\n    let mut t = 0;\n    for x in xs {\n        t += x * 2 + 1;\n    }\n    if t > 100 {\n        t -= 7;\n    }\n    let mut u = 3;\n    for x in xs {\n        u = u * 31 + x;\n    }\n    t + u\n}'
+new_crate() { # a crate that depends on config and never uses it
+  mkdir -p crates/extra/src
+  printf '[package]\nname = "extra"\nversion.workspace = true\nedition.workspace = true\nrust-version.workspace = true\npublish.workspace = true\n\n[dependencies]\nconfig.workspace = true\n\n[lints]\nworkspace = true\n' > crates/extra/Cargo.toml
+  echo '//! Extra.' > crates/extra/src/lib.rs
+  cargo generate-lockfile -q --offline
+}
+
+echo "== clean project passes every gate"
 just check
+just secrets
+just msrv
+
+echo "== 1 copy-paste detector"
+mkdir -p crates/config/src/dupes && fn_bad "$dupe" crates/config/src/dupes/a.rs && fn_bad "$dupe" crates/config/src/dupes/b.rs
+rejects "Clone found" just dup
+commit "feat: existing copies"
+git update-ref refs/remotes/origin/main HEAD
+just dup
+echo "ok: copies already on origin/main pass"
+fn_bad "$dupe" crates/app/src/c.rs
+rejects "Clone found" just dup
+git update-ref -d refs/remotes/origin/main; reset "$init"
+
+echo "== 2 unused code and unused dependencies"
+fn_bad 'fn unused_helper() -> u8 { 1 }' crates/app/src/main.rs
+rejects 'never used' just lint; reset "$init"
+new_crate
+rejects unused_dependency just unused; reset "$init"
+
+echo "== 3 shared-module ban"
+fn_bad $'/// Home.\n#[must_use]\npub fn home() -> Option<String> {\n    std::env::var("HOME").ok()\n}' crates/config/src/lib.rs
+rejects 'disallowed method' just lint; reset "$init"
+
+echo "== 5 crate boundaries (only app may depend on config)"
+sed -i 's/^deny = \[/deny = [{ crate = "config", wrappers = ["app"], reason = "demo" },/' deny.toml
+just deny
+new_crate
+rejects 'error\[banned\]' just deny; reset "$init"
+
+echo "== 6 secret scanning on commit"
+echo 'clean = 1' > clean.txt && git add clean.txt && lefthook run pre-commit --no-auto-install
+printf 'token = "ghp_%s"\n' "$(head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 36)" > leak.txt
+git add leak.txt
+rejects "leaks found" lefthook run pre-commit --no-auto-install; reset "$init"
+
+echo "== 8 commit messages"
+commit "feat: add login" && scripts/commit-msg.sh --range "$init" HEAD
+commit "Added login"
+rejects "bad commit subject" scripts/commit-msg.sh --range "$init" HEAD
+echo "feat: add login" > msg && scripts/commit-msg.sh msg
+echo "Added login" > msg
+rejects "bad commit subject" scripts/commit-msg.sh msg
+echo "feat: add login with a subject that runs past fifty chars" > msg
+rejects "bad commit subject" scripts/commit-msg.sh msg; reset "$init"
+
+echo "== 9 template-owned and project-owned files"
+sed -i 's/^rust.unsafe_code = "forbid"/rust.unsafe_code = "allow"/' Cargo.toml
+rejects "out of date" just lints-check; reset "$init"
+echo 'rust.missing_docs = "deny"' >> lints.toml && just lints
+echo '# mine' | tee -a clippy.toml deny.toml docs/shared-modules.md crates/app/Cargo.toml >/dev/null
+echo 'local edit' >> AGENTS.md && commit "chore: local edits"
+mine=$(git rev-parse HEAD)
+uvx copier recopy --quiet --defaults --overwrite --vcs-ref=HEAD
+git diff --exit-code "$mine" -- Cargo.toml lints.toml clippy.toml deny.toml docs crates
+if grep -q 'local edit' AGENTS.md; then echo "FAIL: copier kept a local edit to AGENTS.md" >&2; exit 1; fi
+echo "ok: copier update keeps project-owned files and resets template-owned ones"
+reset "$init"
+
+echo "== 12 Stop hook lints only changed crates, committed work included"
+hook() { echo "{\"cwd\": \"$out/crates\"}" | .claude/hooks/lint-changed.sh; }
+git update-ref refs/remotes/origin/main HEAD
+hook
+fn_bad 'pub fn unused_in_config() {}' crates/config/src/lib.rs && commit "feat: bad config"
+git update-ref refs/remotes/origin/main HEAD
+fn_bad 'fn unused_helper() -> u8 { 1 }' crates/app/src/main.rs && commit "feat: bad app"
+rejects "never used" hook
+grep -qx 'lint-changed: cargo clippy -p app' "$log" || { cat "$log"; echo "FAIL: hook did not lint only app" >&2; exit 1; }
+reset HEAD~1
+fn_bad '// a clean change to app' crates/app/src/main.rs && commit "feat: clean app"
+hook
+echo "ok: the hook passes when only clean crates changed (config, unchanged, is not linted)"
+git update-ref -d refs/remotes/origin/main; reset "$init"
+
+echo "== 13 debt mode"
+just debt && git diff --exit-code lints.toml
+fn_bad 'pub fn a() -> u8 { "1".parse().unwrap() }' crates/config/src/lib.rs
+fn_bad 'pub fn b() -> u8 { "2".parse().unwrap() }' crates/config/src/lib.rs
+rejects 'used .unwrap()' just lint
+just debt
+grep -qx 'clippy.unwrap_used = "allow" # 2' lints.toml || { cat lints.toml; echo "FAIL: debt count" >&2; exit 1; }
+just lint
+echo "ok: debt mode lists failing lints with counts and then passes"
+reset "$init"
+
+echo "== 14 minimum Rust version"
+fn_bad 'pub fn lock(f: &std::fs::File) -> std::io::Result<()> { f.lock() }' crates/config/src/lib.rs
+rejects file_lock just msrv; reset "$init"
+
+echo "all gates proven"
