@@ -1,10 +1,13 @@
+# Template-owned. Local additions: lefthook-local.yml (git-ignored).
 pre-commit:
   jobs:
-    - run: cargo fmt --all --check
+    - name: fmt
+      run: cargo fmt --all --check
+    - name: gitleaks
+      run: gitleaks git --pre-commit --staged --redact --no-banner
 pre-push:
   jobs:
     - run: just lint
 commit-msg:
   jobs:
-    - run: |
-        head -n1 {1} | grep -qE '^(Merge |Revert |(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9_-]+\))?!?: .{1,50})'
+    - run: scripts/commit-msg.sh {1}

@@ -1,27 +1,65 @@
+# Template-owned. Project recipes go in project.just.
 export CARGO_BUILD_WARNINGS := "deny"
+
+import? 'project.just'
 
 default: check
 
 setup:
     lefthook install
 
-check: fmt-check lint test doc deny typos
+check: lints-check fmt-check lint test doc deny unused dup typos
+
+# Rewrite the Cargo.toml lint block from .config/lints.toml and lints.toml.
+lints:
+    scripts/lints.sh
+
+lints-check:
+    scripts/lints.sh --check
+
+# Adopt the strict lints in an existing project (see README).
+debt:
+    scripts/debt.sh
 
 fmt-check:
     cargo fmt --all --check
 
 lint:
-    cargo clippy --workspace --all-targets --all-features -- -D warnings
-    cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+    cargo clippy --workspace --all-targets --locked -- -D warnings
 
 test:
-    cargo test --workspace
+    cargo test --workspace --locked
 
 doc:
-    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
 
+# Licenses, advisories, sources, and crate boundaries (bans with wrappers).
 deny:
-    cargo deny check
+    mkdir -p target && cat .config/deny.toml deny.toml > target/deny.toml
+    cargo deny --config target/deny.toml check
+
+# Unused dependencies. Unused code fails `lint` (dead_code, unreachable_pub).
+unused:
+    cargo shear
+
+# Copy-paste detector: a copy that origin/main does not have fails (any copy, without origin/main).
+dup:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mode=(--exit-code)
+    if git rev-parse -q --verify origin/main >/dev/null; then mode=(--baseline-from-ref origin/main --fail-on-new-clones); fi
+    npx --yes jscpd@5.4.4 --config .config/jscpd.json crates "${mode[@]}"
 
 typos:
     typos
+
+secrets:
+    gitleaks git --redact --no-banner
+
+# Build with exactly the declared minimum Rust version.
+msrv:
+    v=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml) && rustup toolchain install --profile minimal --no-self-update "$v" && cargo "+$v" check --workspace --all-targets --all-features --locked
+
+commits base head:
+    scripts/commit-msg.sh --range {{base}} {{head}}
