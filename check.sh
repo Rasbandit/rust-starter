@@ -304,7 +304,7 @@ single="$out.old/single" && mkdir -p "$single/src" "$single/.config"
 cp -r .config/scripts "$single/.config/"
 (
   cd "$single"
-  printf '[package]\nname = "single"\nversion = "0.1.0"\nedition = "2024"\n' > Cargo.toml
+  printf '[package]\nname = "single"\nversion = "0.1.0"\nedition = "2024"\n\n[workspace]\n' > Cargo.toml
   echo '//! Single.' > src/lib.rs && cargo generate-lockfile -q --offline
   git init -q -b main && git add -A && git -c commit.gpgsign=false commit -qm "feat: init"
   git update-ref refs/remotes/origin/main HEAD
