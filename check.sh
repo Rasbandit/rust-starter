@@ -4,10 +4,12 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(mktemp -d)
-[[ -n ${KEEP:-} ]] || trap 'rm -rf "$out"' EXIT
+[[ -n ${KEEP:-} ]] || trap 'rm -rf "$out" "$out.old"' EXIT
 shellcheck "$here"/check.sh "$here"/template/scripts/*.sh "$here"/template/.claude/hooks/*.sh
 actionlint "$here"/.github/workflows/*.yml
 jq -e . "$here"/.claude-plugin/marketplace.json "$here"/plugin/.claude-plugin/plugin.json >/dev/null
+die() { echo "FAIL: $*" >&2; exit 1; }
+unpinned() { grep -HnE '^\s*(- )?uses:' "$@" | grep -vE 'uses: \./|@[0-9a-f]{40}( |$)'; }
 
 uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$here" "$out"
 cd "$out"
@@ -32,13 +34,21 @@ new_crate() { # a crate that depends on config and never uses it
   cargo generate-lockfile -q --offline
 }
 
+echo "== workflows: every action and the shared workflow pinned to a commit SHA"
+unpinned "$here"/.github/workflows/*.yml .github/workflows/*.yml && die "unpinned action"
+printf '    steps:\n      - uses: Swatinem/rust-cache@v2\n' > "$log.yml"
+unpinned "$log.yml" >/dev/null || die "the pin check accepted a tag"
+echo "ok: all pinned; the check rejects a tag"
+jq -e '.permissions.deny | index("Bash(LEFTHOOK=0 *)") and index("Bash(git -c core.hooksPath*)")' .claude/settings.json >/dev/null \
+  || die "hook bypasses are not denied"
+
 echo "== clean project passes every gate"
 just check
 just secrets
 just msrv
 
 echo "== 1 copy-paste detector"
-mkdir -p crates/config/src/dupes && fn_bad "$dupe" crates/config/src/dupes/a.rs && fn_bad "$dupe" crates/config/src/dupes/b.rs
+mkdir -p crates/config/src/dupes tests && fn_bad "$dupe" crates/config/src/dupes/a.rs && fn_bad "$dupe" tests/b.rs
 rejects "Clone found" just dup
 commit "feat: existing copies"
 git update-ref refs/remotes/origin/main HEAD
@@ -78,11 +88,27 @@ echo "feat: add login" > msg && scripts/commit-msg.sh msg
 echo "Added login" > msg
 rejects "bad commit subject" scripts/commit-msg.sh msg
 echo "feat: add login with a subject that runs past fifty chars" > msg
-rejects "bad commit subject" scripts/commit-msg.sh msg; reset "$init"
+rejects "bad commit subject" scripts/commit-msg.sh msg
+echo "build(deps): bump tracing-subscriber from 0.3.18 to 0.3.19" > msg && scripts/commit-msg.sh msg
+echo "ok: a Dependabot subject passes"
+reset "$init"
+commit "Merge whatever I want"
+rejects "bad commit subject" scripts/commit-msg.sh --range "$init" HEAD; reset "$init"
 
 echo "== 9 template-owned and project-owned files"
 sed -i 's/^rust.unsafe_code = "forbid"/rust.unsafe_code = "allow"/' Cargo.toml
 rejects "out of date" just lints-check; reset "$init"
+new_crate && sed -i '/^\[lints\]/,$d' crates/extra/Cargo.toml
+rejects "workspace = true" just lints-check; reset "$init"
+printf '[profile.release]\nlto = true\n' >> Cargo.toml
+rejects "above the line" just lints
+grep -q '^lto = true' Cargo.toml || die "just lints deleted content after its block"
+reset "$init"
+sed -i 's/^\[workspace.dependencies\]/\n[profile.release]\nlto = true\n\n\n[workspace.dependencies]/' Cargo.toml
+cp Cargo.toml Cargo.toml.want && just lints
+cmp Cargo.toml Cargo.toml.want || die "just lints rewrote content above its block"
+echo "ok: just lints keeps everything above its block, blank lines included"
+reset "$init"
 echo 'rust.missing_docs = "deny"' >> lints.toml && just lints
 echo '# mine' | tee -a clippy.toml deny.toml docs/shared-modules.md crates/app/Cargo.toml >/dev/null
 echo 'local edit' >> AGENTS.md && commit "chore: local edits"
@@ -90,8 +116,25 @@ mine=$(git rev-parse HEAD)
 uvx copier recopy --quiet --defaults --overwrite --vcs-ref=HEAD
 git diff --exit-code "$mine" -- Cargo.toml lints.toml clippy.toml deny.toml docs crates
 if grep -q 'local edit' AGENTS.md; then echo "FAIL: copier kept a local edit to AGENTS.md" >&2; exit 1; fi
-echo "ok: copier update keeps project-owned files and resets template-owned ones"
+echo "ok: copier recopy keeps project-owned files and resets template-owned ones"
 reset "$init"
+
+echo "== 9b copier update from the first release (ea66d1c), and adoption with an existing deny.toml"
+old="$out.old" && mkdir "$old"
+(
+  cd "$old"
+  uvx copier copy --quiet --defaults --vcs-ref=ea66d1c -d project_name=demo "$here" .
+  cargo generate-lockfile -q --offline
+  git init -q -b main && git add -A && git -c commit.gpgsign=false commit -qm "feat: init"
+  uvx copier update --quiet --defaults --vcs-ref=HEAD
+  grep -q '^\[licenses\]' deny.toml || die "test setup: the old deny.toml should keep its own tables"
+  rejects "run 'just lints'" just lints-check
+  just lints
+  grep -q '^[a-z]' lints.toml && die "lints moved from the old Cargo.toml duplicate the template: $(cat lints.toml)"
+  just check
+  rejects "set rust-version" just msrv
+)
+echo "ok: an old project updates; its lints move, its deny.toml tables win, msrv says what is missing"
 
 echo "== 12 Stop hook lints only changed crates, committed work included"
 hook() { echo "{\"cwd\": \"$out/crates\"}" | .claude/hooks/lint-changed.sh; }
