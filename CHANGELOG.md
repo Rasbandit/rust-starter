@@ -15,6 +15,10 @@
 - MSRV job: builds with exactly `rust-version`.
 - Agent rules research; borrowed rules on tests, bool parameters, re-exports and duplication.
 - `check.sh` proves every gate rejects a bad example for the right reason.
+- Review fixes: `just lints-check` requires `[lints] workspace = true` in every crate; `just lints` refuses to drop content after its block and keeps blank lines; it moves old `[workspace.lints]` tables into `lints.toml`; a `deny.toml` table replaces the template's; `copier update` from 0.1.0 is tested.
+- Dependabot subjects `build(deps): bump ...` pass the commit check; merge-like subjects no longer bypass it in CI.
+- Third-party actions pinned to SHAs, downloads checksummed; projects call the shared workflow at the starter commit they were rendered from.
+- jscpd scans the whole repo, not only `crates/`; two more hook bypasses denied.
 
 ## 0.1.0
 - First version: strict lints, CI, git hooks, agent rules and hooks, shared-module table.

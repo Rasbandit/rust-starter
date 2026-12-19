@@ -17,5 +17,6 @@ Template-owned: `copier update` overwrites this file. Project rules go in `docs/
 
 ## Gates
 - Warnings are errors. Do not loosen a lint or a gate, and do not edit template-owned files (`.config/`, `scripts/`, `justfile`, `lefthook.yml`, this file); ask.
-- `just check` must pass before work is done. The Stop hook lints the crates you changed.
+- `just check` must pass before work is done. The Stop hook lints the crates you changed; it lets you stop on a second try, so a red lint there is still your work to fix.
+- Every crate has `[lints] workspace = true` (`just lints-check` fails otherwise).
 - When a correction repeats, use the `promote-pattern` skill.
