@@ -3,16 +3,33 @@ on:
   pull_request:
   push:
     branches: [main]
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 permissions:
   contents: read
 jobs:
-  check:
+  # Every gate, each shown to reject a bad example and accept a clean one.
+  gates:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v7
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: "${{ runner.temp }}/demo", save-if: "${{ github.ref == 'refs/heads/main' }}" }
       - uses: taiki-e/install-action@v2
-        with: { tool: "just,cargo-deny,typos" }
+        with: { tool: "just,cargo-deny,typos,cargo-shear,shellcheck" }
+      - name: Install gitleaks, actionlint and lefthook
+        run: |
+          curl -sSfL https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz | sudo tar -xz -C /usr/local/bin actionlint
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz | sudo tar -xz -C /usr/local/bin gitleaks
+          npm install -g lefthook@2
+      - run: git config --global user.email ci@example.com && git config --global user.name ci
       - run: ./check.sh
+        env: { DEMO: "${{ runner.temp }}/demo" }
+  # The reusable workflow, end to end on a rendered project.
+  reusable:
+    uses: ./.github/workflows/rust-ci.yml
+    with: { self-test: true }
