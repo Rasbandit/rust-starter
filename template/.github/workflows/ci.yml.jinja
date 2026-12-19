@@ -1,0 +1,15 @@
+# Template-owned. The jobs live in the starter: {{ starter_repo }}/.github/workflows/rust-ci.yml,
+# pinned to the starter commit this project was rendered from (copier update moves it).
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+concurrency:
+  group: ci-{% raw %}${{ github.ref }}{% endraw %}
+  cancel-in-progress: {% raw %}${{ github.ref != 'refs/heads/main' }}{% endraw %}
+permissions:
+  contents: read
+jobs:
+  rust:
+    uses: {{ starter_repo }}/.github/workflows/rust-ci.yml@{{ _copier_conf.vcs_ref_hash }}

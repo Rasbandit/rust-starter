@@ -1,11 +1,16 @@
-_min_copier_version: "9.4.0"
+_min_copier_version: "9.15.0"
 _subdirectory: template
-# Owned by each project: written on first copy, never overwritten by an update.
+# Project-owned: written on first copy, never touched by `copier update`.
+# Everything else is template-owned: change it in the starter, not in the project.
 _skip_if_exists:
   - Cargo.toml
+  - Cargo.lock
+  - lints.toml
   - clippy.toml
   - deny.toml
+  - project.just
   - README.md
+  - docs/brief.md
   - docs/shared-modules.md
   - crates/**
 
@@ -14,3 +19,8 @@ project_name:
   help: Project name (lowercase, digits, dashes)
   validator: >-
     {% if not (project_name | regex_search('^[a-z][a-z0-9-]*$')) %}Use lowercase letters, digits and dashes.{% endif %}
+
+starter_repo:
+  type: str
+  help: GitHub owner/name of the starter (reusable CI and the Claude Code plugin)
+  default: Rasbandit/rust-starter

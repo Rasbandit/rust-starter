@@ -1,16 +1,10 @@
-[licenses]
-unused-allowed-license = "allow"
-allow = ["Apache-2.0", "MIT", "Unicode-3.0", "BSD-3-Clause", "ISC", "Zlib"]
-private = { ignore = true }
-
-[advisories]
-yanked = "deny"
-
+# Project-owned: `copier update` never touches it. `just deny` adds .config/deny.toml.
+# Crate boundaries: `wrappers` lists the only crates that may depend on a library directly.
+# Everyone else goes through a wrapper. Add a row to docs/shared-modules.md for each one.
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
-
-[sources]
-unknown-registry = "deny"
-unknown-git = "deny"
+deny = [
+  # { crate = "reqwest", wrappers = ["http"], reason = "HTTP goes through crates/http" },
+]

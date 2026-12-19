@@ -1,8 +1,11 @@
+# Project-owned: `copier update` never touches it.
+# The MSRV comes from `rust-version` in Cargo.toml.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
-# One entry per shared module: ban the raw call, name the replacement.
+max-fn-params-bools = 0 # a bool parameter becomes an enum or two functions
+# One entry per shared module (docs/shared-modules.md): ban the raw call, name the replacement.
 disallowed-methods = [
   { path = "std::env::var", reason = "use the config crate" },
   { path = "std::env::var_os", reason = "use the config crate" },

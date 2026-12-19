@@ -1,0 +1,45 @@
+{
+  "extraKnownMarketplaces": {
+    "rust-starter": { "source": { "source": "github", "repo": "{{ starter_repo }}" } }
+  },
+  "enabledPlugins": { "rust-kit@rust-starter": true },
+  "permissions": {
+    "deny": [
+      "Bash(git commit --no-verify*)",
+      "Bash(git commit * --no-verify*)",
+      "Bash(git commit -n*)",
+      "Bash(git commit * -n*)",
+      "Bash(git push --no-verify*)",
+      "Bash(git push * --no-verify*)",
+      "Bash(LEFTHOOK=0 *)",
+      "Bash(git -c core.hooksPath*)"
+    ],
+    "ask": [
+      "Edit(/.config/**)",
+      "Edit(/scripts/**)",
+      "Edit(/lints.toml)",
+      "Edit(/clippy.toml)",
+      "Edit(/deny.toml)",
+      "Edit(/justfile)",
+      "Edit(/lefthook.yml)",
+      "Edit(/.claude/settings.json)",
+      "Edit(/.claude/settings.local.json)",
+      "Edit(/.claude/hooks/**)",
+      "Edit(/.github/workflows/**)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "cat \"$CLAUDE_PROJECT_DIR/docs/shared-modules.md\"" }] }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [{ "type": "command", "command": "command -v jq >/dev/null || { echo 'jq is not installed' >&2; exit 2; }; f=$(jq -r '.tool_input.file_path // empty'); case \"$f\" in *.rs) rustfmt --edition 2024 \"$f\" >&2 || exit 2;; esac" }]
+      }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "timeout": 600, "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/lint-changed.sh" }] }
+    ]
+  }
+}
