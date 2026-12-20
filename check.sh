@@ -307,8 +307,12 @@ echo "== 9c copier update keeps the sample crates, fuzz/ and docs/brief.md a fir
   grep -q 'one more rule' docs/starter/rules.md || die "copier update did not bring the new rule"
   git diff --exit-code -- crates fuzz docs/brief.md || die "copier update changed the sample crates"
   grep -q '// mine' crates/telemetry/src/lib.rs || die "copier update lost a project edit"
+  git add -A && git -c commit.gpgsign=false commit -qm update
+  uvx copier update --quiet --defaults --vcs-ref=HEAD -d adopt=true
+  git diff --exit-code -- crates fuzz docs/brief.md .env.schema .cargo/mutants.toml \
+    || die "copier update -d adopt=true deleted or changed project files"
 )
-echo "ok: an update refreshes template-owned files and leaves crates/, fuzz/, docs/brief.md alone"
+echo "ok: an update refreshes template-owned files and leaves crates/, fuzz/, docs/brief.md alone, also when it turns adopt on"
 
 echo "== 12 Stop hook lints only changed crates, committed work included"
 hook() { echo "{\"cwd\": \"$out/crates\"}" | .claude/hooks/lint-changed.sh; }

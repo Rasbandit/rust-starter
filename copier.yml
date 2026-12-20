@@ -2,13 +2,14 @@ _min_copier_version: "9.15.0"
 _subdirectory: template
 # The sample crates, fuzz/ and docs/brief.md are written by a first copy only: never when adopting,
 # and never by `copier update`, which would add crates an older project's Cargo.toml cannot build.
-# .env.schema and .cargo/mutants.toml describe the sample crates, so adopting skips them too.
+# .env.schema and .cargo/mutants.toml describe the sample crates: the same rule (an update that
+# turns adopt on must not delete them).
 _exclude:
   - "{% if adopt or _copier_operation == 'update' %}crates{% endif %}"
   - "{% if adopt or _copier_operation == 'update' %}fuzz{% endif %}"
   - "{% if adopt or _copier_operation == 'update' %}docs/brief.md{% endif %}"
-  - "{% if adopt %}.env.schema{% endif %}"
-  - "{% if adopt %}.cargo/mutants.toml{% endif %}"
+  - "{% if adopt or _copier_operation == 'update' %}.env.schema{% endif %}"
+  - "{% if adopt or _copier_operation == 'update' %}.cargo/mutants.toml{% endif %}"
   # Retired: paths an older release wrote that this one does not. `copier update` deletes any
   # such path, even one the project rewrote as its own (its ci.yml), unless it is excluded here:
   # copier renders the old release with these excludes too, so it no longer sees them as removed.
