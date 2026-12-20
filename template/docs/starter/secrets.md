@@ -25,7 +25,7 @@ Secrets are `secrecy::SecretString` in `Config`: they print as `[REDACTED]` in l
    ```
    A plain `API_TOKEN=value` line works too, but leaves the value on disk in clear text.
 3. Get the values themselves from whoever owns them, through your password manager's sharing, never through chat, email, issues or commits.
-4. `just run`. A missing or mistyped value stops it before the app starts.
+4. `just run`. A missing or mistyped value stops it before the app starts. Another command takes the same values through `just varlock-run '' <command>` (or a `#tag` in place of `''` to pass only the variables tagged so).
 
 **Varlock does not share values between teammates.** The schema is shared; each person's values and sources stay on their machine. Sharing happens in your password manager or secret store.
 

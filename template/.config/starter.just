@@ -1,7 +1,7 @@
 # Template-owned (copier update overwrites it). Your recipes go in justfile, where a recipe
 # with the same name replaces the one here.
 export CARGO_BUILD_WARNINGS := "deny"
-# The Varlock release `just run` expects (https://varlock.dev). Plain env vars need no Varlock.
+# The Varlock release `just varlock-run` (and so `just run`) expects (https://varlock.dev). Plain env vars need no Varlock.
 varlock_version := "1.26.0"
 diff_cover := "diff-cover==12.0.0"
 # Features for `test`, `cover` and `mutants`. A project whose test features need a service
@@ -160,12 +160,21 @@ mutants-diff base="origin/main":
 
 # Run the app with values from .env.schema and your own .env.local (docs/starter/secrets.md).
 # `cargo run` with plain environment variables works the same without Varlock.
+[positional-arguments]
 run *args:
+    @{{quote(just_executable())}} --justfile {{quote(justfile())}} varlock-run '' cargo run "$@"
+
+# Run CMD with values from Varlock, for project recipes. FILTER picks which variables it gets
+# (`varlock run --filter`, e.g. a '#tag'); '' passes all of them. Each argument reaches CMD as
+# one word, never re-read by a shell.
+[positional-arguments]
+varlock-run filter +cmd:
     #!/usr/bin/env bash
     set -euo pipefail
     have=$(varlock --version 2>/dev/null || true)
     [[ $have == '{{varlock_version}}' ]] || { echo "varlock {{varlock_version}} wanted, found '${have:-none}': npm install -g varlock@{{varlock_version}}" >&2; exit 1; }
-    VARLOCK_TELEMETRY_DISABLED=true varlock run --inject vars -- cargo run {{args}}
+    filter=$1; shift
+    VARLOCK_TELEMETRY_DISABLED=true varlock run ${filter:+"--filter=$filter"} --inject vars -- "$@"
 
 # CPU profile with samply (docs/starter/profiling.md).
 profile *args:
