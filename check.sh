@@ -44,6 +44,29 @@ unpinned "$here"/.github/workflows/*.yml .github/workflows/*.yml && die "unpinne
 printf '    steps:\n      - uses: Swatinem/rust-cache@v2\n' > "$log.yml"
 unpinned "$log.yml" >/dev/null || die "the pin check accepted a tag"
 echo "ok: all pinned; the check rejects a tag"
+
+echo "== workflows: the private git step keeps the key in ssh-agent, fails closed and rewrites one URL"
+ci="$here/.github/workflows/rust-ci.yml"
+[[ $(grep -c 'secrets.private_git_key' "$ci") == 1 ]] || die "the private git step must be written once (a YAML anchor), not copied per job"
+step=$(yq 'explode(.) | .jobs.check.steps[] | select(.env.KEY) | .run' "$ci")
+for job in check msrv coverage; do
+  [[ $(yq "explode(.) | .jobs.$job.steps[] | select(.env.KEY) | .run" "$ci") == "$step" ]] || die "$job lacks the private git step"
+  yq "explode(.) | .jobs.$job.steps[] | select(.uses | test(\"rust-cache\")) | .with.save-if" "$ci" | grep -q 'private_git_url' \
+    || die "$job saves its rust cache on a public repo with a private dependency: fork pull requests can restore it"
+done
+pg=$(mktemp -d) pgkey=$(mktemp -d)
+ssh-keygen -q -t ed25519 -N '' -C '' -f "$pgkey/id"
+private_git() { : > "$pg/env"; env -i PATH="$PATH" RUNNER_TEMP="$pg" GITHUB_ENV="$pg/env" KEY="$1" URL="$2" bash --noprofile --norc -eo pipefail -c "$step"; }
+rejects "private_git_key is not available" private_git "" https://github.com/Org/dep
+rejects "private_git_url must be" private_git "$(cat "$pgkey/id")" git@github.com:Org/dep
+private_git "$(cat "$pgkey/id")" https://github.com/Org/dep >"$log" 2>&1 || { cat "$log"; die "the private git step failed on a valid key"; }
+{ grep -qxF 'GIT_CONFIG_KEY_0=url.ssh://git@github.com/Org/dep.insteadOf' "$pg/env" && grep -qxF 'GIT_CONFIG_VALUE_0=https://github.com/Org/dep' "$pg/env"; } \
+  || die "the private git step did not rewrite exactly the given URL: $(cat "$pg/env")"
+pgenv() { sed -n "s/^$1=//p" "$pg/env"; }
+(SSH_AUTH_SOCK=$(pgenv SSH_AUTH_SOCK) ssh-add -l | grep -q ED25519 && kill "$(pgenv SSH_AGENT_PID)") || die "the key is not in the agent, or the agent pid is not exported"
+grep -rqF "$(sed -n 2p "$pgkey/id")" "$log" "$pg" && die "the key reached the step's output or a file"
+rm -rf "$pg" "$pgkey"
+echo "ok: the private git step fails without a key or with a non-GitHub URL, rewrites one URL, keeps the key in the agent"
 min=$(sed -n 's/^_min_copier_version: "\(.*\)"/\1/p' "$here/copier.yml")
 uvx "copier@$min" copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$here" "$out.old"
 unpinned "$out.old"/.github/workflows/rust-starter*.yml && die "copier $min does not pin the shared workflow"
