@@ -19,6 +19,15 @@ _exclude:
   - "scripts/commit-msg.sh"
   - "scripts/debt.sh"
   - "scripts/lints.sh"
+  # The optional container files (the `docker` question). The project-owned ones are written by a
+  # copy only, so an update never deletes them, even one that turns docker off. To add them to an
+  # existing project: copier copy --overwrite -d docker=true (existing files are kept).
+  - "{% if not docker or adopt or _copier_operation == 'update' %}Dockerfile{% endif %}"
+  - "{% if not docker or adopt or _copier_operation == 'update' %}.dockerignore{% endif %}"
+  - "{% if not docker or adopt or _copier_operation == 'update' %}compose.yaml*{% endif %}"
+  - "{% if not docker or adopt or _copier_operation == 'update' %}.env.example*{% endif %}"
+  - "{% if not docker or adopt or _copier_operation == 'update' %}.hadolint.yaml{% endif %}"
+  - "{% if not docker or adopt %}docs/starter/docker.md{% endif %}"
   - "~*"
   - "*.py[co]"
   - "__pycache__"
@@ -50,6 +59,11 @@ _skip_if_exists:
   - crates/**
   - fuzz/**
   - .cargo/mutants.toml
+  - Dockerfile
+  - .dockerignore
+  - compose.yaml
+  - .env.example
+  - .hadolint.yaml
 
 project_name:
   type: str
@@ -71,3 +85,10 @@ claude_plugin:
   type: bool
   help: Enable the rust-kit Claude Code plugin? (contributors are asked to trust its marketplace)
   default: "{{ not adopt }}"
+
+# Not offered when adopting: the files assume the sample crates (crates/config, the `app` binary).
+docker:
+  type: bool
+  help: Add the optional container files? (Dockerfile, compose.yaml, hadolint, image scan in CI)
+  default: false
+  when: "{{ not adopt }}"

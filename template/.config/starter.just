@@ -34,7 +34,7 @@ check:
     #!/usr/bin/env bash
     set -uo pipefail
     failed=()
-    for gate in wiring lints-check fmt-check lint test doc deny unused dup typos env-check; do
+    for gate in wiring lints-check fmt-check lint test doc deny unused dup typos env-check docker-check; do
       if [[ ,${SKIP_GATES:-}, == *",$gate,"* ]]; then echo "== just $gate: skipped (SKIP_GATES)" >&2; continue; fi
       echo "== just $gate" >&2
       just "$gate" || failed+=("$gate")
@@ -105,6 +105,15 @@ typos:
 # .env.schema documents variables; a @sensitive item never carries a value there.
 env-check:
     .config/scripts/env-check.sh
+
+# The container files agree on env names: compose.yaml and .env.example, and every variable set
+# for the container is one the config crate reads. Passes when there is no compose.yaml.
+docker-check:
+    .config/scripts/docker-check.sh
+
+# Lint the Dockerfile (settings in .hadolint.yaml).
+hadolint:
+    hadolint Dockerfile
 
 secrets:
     gitleaks git --redact --no-banner

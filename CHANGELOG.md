@@ -1,6 +1,21 @@
 # Changelog
 
 ## Unreleased
+### Optional container files
+- `docker` question (default off) adds:
+  - a `Dockerfile` (cargo-chef layers, distroless `cc-debian13` as uid 65532, base images pinned by digest, Dependabot `docker` entry);
+  - an allowlist `.dockerignore`;
+  - `compose.yaml` (init, read-only, no capabilities, secret file);
+  - `.env.example`, `.hadolint.yaml` and `docs/starter/docker.md`.
+- `just docker-check` (in `just check`, passes without `compose.yaml`) checks:
+  - that `compose.yaml` and `.env.example` agree;
+  - that every variable set for the container is in `config::VARS`;
+  - that `.env` and `secrets/` are ignored.
+- `just hadolint`.
+- Reusable CI `docker` input: hadolint, the env check, an image build, a `docker compose run` with a real secret file, and a Grype scan (high or critical with a fix fails).
+- `.gitignore` ignores `.env` and `/secrets/`.
+- The project-owned container files are written by a copy only: `copier update` never deletes them, even with `-d docker=false`. To add them later: `copier copy --overwrite -d docker=true`.
+
 ### Update safety and adoption (from a second project update)
 - `copier update` no longer deletes a path an older release wrote and this one dropped (`.github/workflows/ci.yml`, `scripts/*.sh`): it deleted a project's own `ci.yml`. They are listed in `_exclude`, and `just wiring` lists the ones that are still unchanged old copies; `check.sh` fails when a template path disappears without that.
 - Adopting writes no `.env.schema` or `.cargo/mutants.toml`, and `docs/starter/rules.md` leaves out the sample-crate rules.

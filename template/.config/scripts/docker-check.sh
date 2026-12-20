@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# The container files agree on env names. Nothing to check without compose.yaml.
+# - Every variable compose.yaml interpolates (${NAME} or $NAME) is in .env.example, and every
+#   name in .env.example is used there: a missing one is silently empty, a stale one misleads.
+# - Every variable set for the container (compose `environment:` keys, Dockerfile ENV) is one the
+#   config crate reads: a `pub const NAME: &str = "NAME"` in $CONFIG_SRC (config::VARS), or the
+#   NAME_FILE of one. A typo would otherwise be ignored at run time. Runtime variables that are
+#   not the app's own go in OTHER.
+# - .env and secrets/ are git-ignored.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+# `copier update -d docker=true` turns the CI job on but writes no project-owned files.
+if [[ ! -f Dockerfile ]] && grep -qsE '^[[:space:]]+docker: true' .github/workflows/rust-starter.yml; then
+  echo "docker-check: the CI docker job is on but there is no Dockerfile: run copier copy --overwrite -d docker=true (existing files are kept)" >&2
+  exit 1
+fi
+[[ -f compose.yaml ]] || exit 0
+CONFIG_SRC=${CONFIG_SRC:-crates/config/src}
+OTHER=" RUST_LOG RUST_BACKTRACE TZ SSL_CERT_FILE SSL_CERT_DIR "
+fail=0
+problem() { echo "docker-check: $*" >&2; fail=1; }
+
+# Comments out (whole lines, and from a ` #` to the end); $$ is a literal dollar in compose.
+code() { grep -vE '^[[:space:]]*#' "$1" | sed -e 's/[[:space:]]#.*$//' -e 's/\$\$//g' || true; }
+interpolated=$(code compose.yaml | grep -oE '\$\{?[A-Za-z_][A-Za-z0-9_]*' | sed -E 's/^\$\{?//' | sort -u || true)
+example=$([[ -f .env.example ]] && sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' .env.example | sort -u || true)
+[[ -f .env.example ]] || problem "compose.yaml needs a .env.example listing the variables it uses"
+for n in $interpolated; do
+  grep -qx "$n" <<<"$example" || problem "compose.yaml uses \${$n}, which .env.example does not list"
+done
+for n in $example; do
+  grep -qx "$n" <<<"$interpolated" || problem ".env.example lists $n, which compose.yaml never uses"
+done
+
+# Keys under each `environment:` block, map (`KEY: v`) or list (`- KEY=v`) form.
+env_keys=$(code compose.yaml | awk '
+  { match($0, /^ */); ind = RLENGTH }
+  inenv && ind <= envind && $0 !~ /^[[:space:]]*$/ { inenv = 0 }
+  inenv { k = $0; sub(/^[[:space:]]*(-[[:space:]]*)?/, "", k); sub(/[=:].*/, "", k); gsub(/["\047]/, "", k); if (k != "") print k; next }
+  /^[[:space:]]*environment:[[:space:]]*$/ { inenv = 1; envind = ind; next }
+  /^[[:space:]]*environment:/ { print "!inline" }')
+grep -qx '!inline' <<<"$env_keys" && problem "write compose.yaml environment: as a block (one KEY: value per line)"
+# Dockerfile ENV keys (KEY=value pairs, or the old `ENV KEY value`), continuation lines joined.
+if [[ -f Dockerfile ]]; then
+  env_keys+=$'\n'$(code Dockerfile | awk '
+    { line = line $0 } /\\$/ { sub(/\\$/, " ", line); next }
+    toupper(line) ~ /^[[:space:]]*ENV[[:space:]]/ {
+      sub(/^[[:space:]]*[A-Za-z]+[[:space:]]+/, "", line)
+      n = split(line, t, /[[:space:]]+/)
+      if (t[1] !~ /=/) print t[1]
+      else for (i = 1; i <= n; i++) if (t[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { sub(/=.*/, "", t[i]); print t[i] }
+    }
+    { line = "" }')
+fi
+if [[ -d $CONFIG_SRC ]]; then
+  defined=$(cat "$CONFIG_SRC"/*.rs | sed -nE 's/.*pub const [A-Z0-9_]+: &str = "([A-Za-z_][A-Za-z0-9_]*)".*/\1/p' | sort -u)
+  while read -r n; do
+    [[ -z $n || $n == '!inline' || $OTHER == *" $n "* ]] && continue
+    grep -qx "$n" <<<"$defined" || grep -qx "${n%_FILE}" <<<"$defined" \
+      || problem "$n is set for the container but $CONFIG_SRC never reads it (add it to config::VARS, or to OTHER here)"
+  done < <(sort -u <<<"$env_keys")
+else
+  problem "no $CONFIG_SRC to check the container's variables against (set CONFIG_SRC)"
+fi
+
+if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  for f in .env secrets/x; do git check-ignore -q "$f" || problem ".gitignore must ignore $f (add .env and /secrets/)"; done
+fi
+exit "$fail"

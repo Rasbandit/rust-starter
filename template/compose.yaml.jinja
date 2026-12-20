@@ -1,0 +1,21 @@
+# Project-owned. Runs the image the Dockerfile builds. Copy .env.example to .env first
+# (docs/starter/docker.md). `.config/scripts/docker-check.sh` keeps the names in step.
+services:
+  app:
+    image: ${IMAGE:-{{ project_name }}}:${IMAGE_TAG:-local}
+    build: .
+    # Docker's init (tini) as PID 1: passes signals on and reaps orphaned processes.
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      LOG_FILTER: ${LOG_FILTER:-info}
+      LOG_FORMAT: json
+      # A secret comes from a file, never from a value in this file or in .env.
+      API_TOKEN_FILE: /run/secrets/api_token
+    secrets: [api_token]
+secrets:
+  # The file keeps its host owner and mode: make it readable by uid 65532 (distroless nonroot).
+  api_token:
+    file: ${API_TOKEN_SECRET_FILE:-./secrets/api_token}
