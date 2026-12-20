@@ -51,7 +51,7 @@ ci="$here/.github/workflows/rust-ci.yml"
 step=$(yq 'explode(.) | .jobs.check.steps[] | select(.env.KEY) | .run' "$ci")
 for job in check msrv coverage; do
   [[ $(yq "explode(.) | .jobs.$job.steps[] | select(.env.KEY) | .run" "$ci") == "$step" ]] || die "$job lacks the private git step"
-  yq "explode(.) | .jobs.$job.steps[] | select(.uses | test(\"rust-cache\")) | .with.save-if" "$ci" | grep -q 'private_git_url' \
+  grep -q 'private_git_url' < <(yq "explode(.) | .jobs.$job.steps[] | select(.uses | test(\"rust-cache\")) | .with.save-if" "$ci") \
     || die "$job saves its rust cache on a public repo with a private dependency: fork pull requests can restore it"
 done
 pg=$(mktemp -d) pgkey=$(mktemp -d)
@@ -63,7 +63,7 @@ private_git "$(cat "$pgkey/id")" https://github.com/Org/dep >"$log" 2>&1 || { ca
 { grep -qxF 'GIT_CONFIG_KEY_0=url.ssh://git@github.com/Org/dep.insteadOf' "$pg/env" && grep -qxF 'GIT_CONFIG_VALUE_0=https://github.com/Org/dep' "$pg/env"; } \
   || die "the private git step did not rewrite exactly the given URL: $(cat "$pg/env")"
 pgenv() { sed -n "s/^$1=//p" "$pg/env"; }
-(SSH_AUTH_SOCK=$(pgenv SSH_AUTH_SOCK) ssh-add -l | grep -q ED25519 && kill "$(pgenv SSH_AGENT_PID)") || die "the key is not in the agent, or the agent pid is not exported"
+(grep -q ED25519 < <(SSH_AUTH_SOCK=$(pgenv SSH_AUTH_SOCK) ssh-add -l) && kill "$(pgenv SSH_AGENT_PID)") || die "the key is not in the agent, or the agent pid is not exported"
 grep -rqF "$(sed -n 2p "$pgkey/id")" "$log" "$pg" && die "the key reached the step's output or a file"
 rm -rf "$pg" "$pgkey"
 echo "ok: the private git step fails without a key or with a non-GitHub URL, rewrites one URL, keeps the key in the agent"
