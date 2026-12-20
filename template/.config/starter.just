@@ -8,6 +8,9 @@ diff_cover := "diff-cover==12.0.0"
 # (a database, a sandbox) sets its own after `set allow-duplicate-variables` in justfile:
 # test_features := "--features fast-tests"
 test_features := "--all-features"
+# The feature flags clippy and rustdoc run with (`lint`, `doc`, `lint-changed`, `debt`). A project whose
+# features cannot all be on at once (two that exclude each other) sets its own, like `test_features`.
+lint_features := "--all-features"
 
 default: check
 
@@ -60,7 +63,7 @@ fmt-check:
     cargo fmt --all --check
 
 lint:
-    cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+    cargo clippy --workspace --all-targets {{lint_features}} --locked -- -D warnings
     cargo clippy --workspace --all-targets --locked -- -D warnings
 
 # Clippy on the crates changed since the merge base with origin/main (the pre-push hook).
@@ -75,7 +78,7 @@ test:
     cargo test --doc --workspace {{test_features}} --locked
 
 doc:
-    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps {{lint_features}} --locked
 
 # Licenses, advisories, sources, and crate boundaries (bans with wrappers).
 # A table in deny.toml replaces the same table in .config/deny.toml.
