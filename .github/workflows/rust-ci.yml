@@ -98,7 +98,7 @@ jobs:
             echo "GIT_CONFIG_VALUE_0=$URL"
           } >> "$GITHUB_ENV"
       - if: inputs.self-test
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - if: inputs.self-test
         run: uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo . demo && git -C demo init -q && git -C demo add -A
       - if: env.RUST == 'true'
@@ -133,7 +133,7 @@ jobs:
         with: { fetch-depth: 0 }
       - *private-git
       - if: inputs.self-test
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - if: inputs.self-test
         run: uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo . demo
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -157,7 +157,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { fetch-depth: 0 }
       - *private-git
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       # In the starter, demo/ is one commit, so the diff is empty and the floor passes; check.sh
       # proves it rejects an untested change.
       - if: inputs.self-test
@@ -210,7 +210,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - if: inputs.self-test
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - if: inputs.self-test
         run: uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo -d docker=true . demo && git -C demo init -q
       # First: it says what to run when the job is on but the files were never written.
