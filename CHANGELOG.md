@@ -1,6 +1,15 @@
 # Changelog
 
 ## Unreleased
+### Update safety and adoption (from a second project update)
+- `copier update` no longer deletes a path an older release wrote and this one dropped (`.github/workflows/ci.yml`, `scripts/*.sh`): it deleted a project's own `ci.yml`. They are listed in `_exclude`, and `just wiring` lists the ones that are still unchanged old copies; `check.sh` fails when a template path disappears without that.
+- Adopting writes no `.env.schema` or `.cargo/mutants.toml`, and `docs/starter/rules.md` leaves out the sample-crate rules.
+- `test_features` (default `--all-features`) for `test`, `cover` and `mutants`, overridable in `justfile` (`set allow-duplicate-variables`).
+- Git hooks in `core.hooksPath` (default `.githooks/`) that call the starter's scripts satisfy `just wiring` and `just setup`.
+- `just cover` runs every test after a failure (`--no-fail-fast`).
+- Reusable CI: `skip-gates` input (repository variable `RUST_STARTER_SKIP_GATES`) skips gates a project's own CI runs, including the msrv and coverage jobs; the msrv job caches its build.
+- README: change answers with `copier update -d`, `llvm-tools` in an adopted toolchain, rlimited tests under coverage, the `.githooks` pattern.
+
 ### Adoption fixes (from applying the starter to an existing 20-crate workspace)
 - Project-owned now, so `copier update` and `copier copy --overwrite` keep them: `AGENTS.md`, `CLAUDE.md`, `justfile`, `.gitignore`, `rust-toolchain.toml`, `rustfmt.toml`, `.github/dependabot.yml`, `.claude/settings.json`, `.env.schema`, `fuzz/`, `.cargo/mutants.toml`.
 - Starter rules moved to template-owned `docs/starter/rules.md`, linked from `AGENTS.md`; recipes moved to `.config/starter.just`, imported by the `justfile`, where a same-named recipe (e.g. `test`) replaces the starter's.

@@ -7,13 +7,15 @@ Template-owned: `copier update` overwrites this file. Project rules go in `AGENT
 - A second copy of any logic means: move it to one module, repoint every caller, add a row to the table, and ban the raw call in `clippy.toml` (skill: `new-module`). `just dup` fails on copied blocks.
 - Deduplicate knowledge, not look-alike text: code that looks the same but encodes different decisions stays separate.
 - One public path per item: after a move, repoint callers; leave no re-export alias behind.
+{%- if not adopt %}
 - Settings, limits, secrets and environment variables live only in `crates/config`. Each variable is listed once in `config::VARS` and in `.env.schema`; a test keeps the two in step.
 - Logs, metrics and traces start in `crates/telemetry` (`telemetry::init`, once, in `main`). Use the `tracing` and `metrics` macros everywhere else.
+{%- endif %}
 - A crate may use a library only as `deny.toml` allows (`wrappers`).
 
 ## Errors
 - A library crate returns its own `Error` enum, built with `thiserror`: one variant per thing a caller can act on, with the source error in `#[source]` / `#[from]`. No `Box<dyn Error>`, no `String` errors.
-- Only binaries use `anyhow`, at the top (`main`), adding context with `.context("...")`. `deny.toml` lets only `app` depend on `anyhow`; add other binaries to its `wrappers`.
+- Only binaries use `anyhow`, at the top (`main`), adding context with `.context("...")`. {% if adopt %}To enforce it, ban `anyhow` in `deny.toml` with your binaries as its `wrappers`.{% else %}`deny.toml` lets only `app` depend on `anyhow`; add other binaries to its `wrappers`.{% endif %}
 - Never put a secret in an error or a log field. Secrets are `secrecy::SecretString`, which prints as `[REDACTED]`.
 - Panics are bugs: `unwrap`, `expect`, `panic!` and indexing are lint errors outside tests.
 

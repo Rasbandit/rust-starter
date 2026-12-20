@@ -54,6 +54,25 @@ jq -e '.enabledPlugins["rust-kit@rust-starter"]' .claude/settings.json >/dev/nul
 grep -qF "group: \${{ github.workflow }}-\${{ github.ref }}" .github/workflows/rust-starter.yml \
   || die "the concurrency group must carry the workflow name, apart from the project's own workflows"
 echo "ok: settings deny bypasses and .env.local reads; the CI concurrency group is per workflow"
+actionlint .github/workflows/rust-starter*.yml
+grep -qF "skip-gates: \${{ vars.RUST_STARTER_SKIP_GATES }}" .github/workflows/rust-starter.yml \
+  || die "the project workflow does not pass skip-gates from its repository variable"
+echo "ok: the rendered workflows lint clean and pass skip-gates"
+
+echo "== retired template paths: copier update would delete them, even a project's own ci.yml"
+outputs() { git -C "$here" ls-tree -r --name-only "$1" -- template | sed -e 's#^template/##' -e 's#\.jinja$##' | sort -u; }
+now=$(outputs HEAD)
+for c in $(git -C "$here" rev-list --first-parent HEAD -- template); do
+  while read -r p; do
+    grep -qxF "  - \"$p\"" "$here/copier.yml" || die "$p (in $c) left template/: add it to _exclude in copier.yml"
+    grep -qE "^ +\"[0-9a-f]{40} $p\"" .config/scripts/wiring-check.sh || die "$p (in $c) is not in wiring-check.sh retired"
+    [[ $(git -C "$here" cat-file -t "$c:template/$p" 2>/dev/null) == blob ]] || continue # a .jinja render: 9b, 9d
+    id=$(git -C "$here" show "$c:template/$p" | sed -E 's#[^ ]+/\.github/workflows/rust-ci\.yml(@[0-9a-f]+)?#RUST_CI#g' | git hash-object --stdin)
+    grep -qF "\"$id $p\"" .config/scripts/wiring-check.sh || die "wiring-check.sh lacks $c's copy of $p ($id)"
+  done < <(comm -23 <(outputs "$c") <(echo "$now"))
+done
+echo "ok: every path an older release wrote is excluded from copier's removal and known to just wiring"
+grep -q 'config::VARS' docs/starter/rules.md || die "a new project's rules lost the sample-crate rules"
 
 git ls-files --error-unmatch fuzz/Cargo.lock >/dev/null || die "fuzz/Cargo.lock is not committed (nightly fuzzing would float)"
 echo "== clean project passes every gate"
@@ -64,7 +83,10 @@ just msrv
 echo "== 0 just check runs every gate and lists the failed ones"
 fn_bad 'fn   spaced() {}' crates/app/src/main.rs
 fn_bad $'#[cfg(test)]\nmod failing {\n    #[test]\n    fn fails() {\n        assert_eq!(super::LogFormat::parse("json"), None);\n    }\n}' crates/config/src/lib.rs
-rejects "failed gates: fmt-check lint test" just check; reset "$init"
+rejects "failed gates: fmt-check lint test" just check
+SKIP_GATES=wiring,lints-check,fmt-check,lint,doc,deny,unused,dup,typos,env-check rejects "failed gates: test$" just check
+grep -q "just lint: skipped (SKIP_GATES)" "$log" || die "SKIP_GATES did not say which gates it skipped"
+reset "$init"
 
 echo "== 1 copy-paste detector"
 mkdir -p crates/config/src/dupes tests && fn_bad "$dupe" crates/config/src/dupes/a.rs && fn_bad "$dupe" tests/b.rs
@@ -214,7 +236,9 @@ adopt="$out.adopt" && mkdir -p "$adopt/.github/workflows" "$adopt/.claude"
   git init -q -b main && git add -A && git -c commit.gpgsign=false commit -qm "feat: ours"
   uvx copier copy --quiet --defaults --overwrite --vcs-ref=HEAD -d project_name=demo -d adopt=true "$here" .
   git diff --exit-code || die "adopting overwrote a project file"
-  for f in crates fuzz docs/brief.md; do [[ ! -e $f ]] || die "adopting wrote $f"; done
+  for f in crates fuzz docs/brief.md .env.schema .cargo/mutants.toml; do [[ ! -e $f ]] || die "adopting wrote $f"; done
+  if grep -E "config::VARS|crates/telemetry|lets only .app." docs/starter/rules.md; then die "adopted rules name the sample crates"; fi
+  grep -q "ban .anyhow. in .deny.toml." docs/starter/rules.md || die "adopted rules lost the anyhow rule"
   [[ -f .config/starter.just && -f .github/workflows/rust-starter.yml ]] || die "adopting skipped template files"
   rejects "justfile must contain: import '.config/starter.just'" .config/scripts/wiring-check.sh
   for gap in "link docs/starter/rules.md" "must ignore .env.local" "lefthook.yml must extend"; do
@@ -232,8 +256,9 @@ old="$out.old" && mkdir "$old"
   git init -q -b main && git add -A && git -c commit.gpgsign=false commit -qm "feat: init"
   uvx copier update --quiet --defaults --vcs-ref=HEAD
   grep -q '^\[licenses\]' deny.toml || die "test setup: the old deny.toml should keep its own tables"
-  [[ ! -e .github/workflows/ci.yml ]] || die "copier update left the old template ci.yml next to rust-starter.yml"
   rejects "justfile must contain: import '.config/starter.just'" .config/scripts/wiring-check.sh
+  grep -q ".github/workflows/ci.yml is an unchanged copy" "$log" || die "wiring did not list the old template ci.yml"
+  git rm -q .github/workflows/ci.yml
   # The migration the CHANGELOG describes: the new justfile, the rules link, the .gitignore lines.
   cp "$here/template/justfile" justfile
   printf '\nRead docs/starter/rules.md.\n' >> AGENTS.md
@@ -255,18 +280,26 @@ mkdir "$out.old/prev"
   cd "$out.old/prev"
   uvx copier copy --quiet --defaults --vcs-ref=1eebbc8 -d project_name=demo "$here" .
   printf 'hello:\n    echo hello\n' >> project.just
+  cp .github/workflows/ci.yml "$log.oldci"
+  printf 'name: ci\non: push\njobs: {}\n' > .github/workflows/ci.yml && cp .github/workflows/ci.yml "$log.ci"
+  echo '# mine' >> scripts/debt.sh
   git init -q -b main && git add -A && git -c commit.gpgsign=false commit -qm "feat: init"
   uvx copier update --quiet --defaults --vcs-ref=HEAD
   grep -q '^hello:' project.just || die "copier update deleted or reset project.just"
-  [[ ! -e scripts/lints.sh ]] || die "copier update left the old scripts/ copies"
+  cmp .github/workflows/ci.yml "$log.ci" || die "copier update deleted or changed the project's own ci.yml"
+  grep -q '^# mine' scripts/debt.sh || die "copier update deleted an edited old scripts/ copy"
   rejects "lefthook.yml must extend" .config/scripts/wiring-check.sh
+  grep -q "scripts/lints.sh is an unchanged copy" "$log" || die "wiring did not list an unchanged old scripts/ copy"
+  if grep -E "(ci.yml|debt.sh) is an unchanged" "$log"; then die "wiring listed a file the project changed"; fi
+  cp "$log.oldci" .github/workflows/ci.yml
+  rejects ".github/workflows/ci.yml is an unchanged copy" .config/scripts/wiring-check.sh
 )
-echo "ok: an update from the previous release keeps project.just and lists the lefthook.yml migration"
+echo "ok: an update from the previous release keeps project.just, the project's ci.yml and edited scripts; wiring lists the stale copies"
 
 echo "== 9c copier update keeps the sample crates, fuzz/ and docs/brief.md a first copy wrote"
 (
   cd "$out.old" && git clone -q "$here" tpl && cd tpl
-  echo 'one more rule' >> template/docs/starter/rules.md && git -c commit.gpgsign=false commit -qam "feat: next"
+  echo 'one more rule' >> template/docs/starter/rules.md.jinja && git -c commit.gpgsign=false commit -qam "feat: next"
   cd .. && mkdir p && cd p
   uvx copier copy --quiet --defaults --vcs-ref=HEAD~1 -d project_name=demo ../tpl .
   git init -q -b main && echo '// mine' >> crates/telemetry/src/lib.rs && git add -A && git -c commit.gpgsign=false commit -qm init
@@ -274,8 +307,12 @@ echo "== 9c copier update keeps the sample crates, fuzz/ and docs/brief.md a fir
   grep -q 'one more rule' docs/starter/rules.md || die "copier update did not bring the new rule"
   git diff --exit-code -- crates fuzz docs/brief.md || die "copier update changed the sample crates"
   grep -q '// mine' crates/telemetry/src/lib.rs || die "copier update lost a project edit"
+  git add -A && git -c commit.gpgsign=false commit -qm update
+  uvx copier update --quiet --defaults --vcs-ref=HEAD -d adopt=true
+  git diff --exit-code -- crates fuzz docs/brief.md .env.schema .cargo/mutants.toml \
+    || die "copier update -d adopt=true deleted or changed project files"
 )
-echo "ok: an update refreshes template-owned files and leaves crates/, fuzz/, docs/brief.md alone"
+echo "ok: an update refreshes template-owned files and leaves crates/, fuzz/, docs/brief.md alone, also when it turns adopt on"
 
 echo "== 12 Stop hook lints only changed crates, committed work included"
 hook() { echo "{\"cwd\": \"$out/crates\"}" | .claude/hooks/lint-changed.sh; }
@@ -345,11 +382,28 @@ printf '\ntest:\n    echo project-test\n' >> justfile
 reset "$init"
 git config core.hooksPath .githooks
 rejects "core.hooksPath is set" just setup
+mkdir .githooks
+printf "#!/bin/sh\nexec .config/scripts/commit-msg.sh \"\$1\"\n" > .githooks/commit-msg
+printf '#!/bin/sh\nexec .config/scripts/gitleaks-staged.sh\n' > .githooks/pre-commit
+printf '# ours, unused\n' > lefthook.yml
+says "nothing to install" just setup || { cat "$log"; die "setup refused core.hooksPath hooks that call the starter's scripts"; }
 git config --unset core.hooksPath
+just wiring || die "wiring refused .githooks/ that call the starter's scripts"
+rm .githooks/pre-commit
+rejects "lefthook.yml must extend" just wiring
+reset "$init"
+echo "ok: core.hooksPath (or .githooks/) hooks that call the starter's scripts satisfy setup and wiring"
 
 echo "== 16 tests: nextest, and doctests"
 fn_bad $'/// ```\n/// assert_eq!(config::LogFormat::parse("json"), None);\n/// ```\npub const DOC: u8 = 0;' crates/config/src/lib.rs
 rejects "FAILED" just test; reset "$init"
+printf 'test_features := "--features only-these"\n' >> justfile
+for r in test cover mutants; do
+  says 'workspace --features only-these' just -n "$r" || { cat "$log"; die "test_features in justfile did not reach $r"; }
+done
+says 'nextest.*--no-fail-fast' just -n cover || { cat "$log"; die "cover stops at the first failure"; }
+reset "$init"
+echo "ok: test_features in justfile replaces --all-features in test, cover and mutants; cover runs every test"
 
 echo "== 17 coverage floor on changed lines"
 git update-ref refs/remotes/origin/main HEAD

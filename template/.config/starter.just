@@ -4,14 +4,23 @@ export CARGO_BUILD_WARNINGS := "deny"
 # The Varlock release `just run` expects (https://varlock.dev). Plain env vars need no Varlock.
 varlock_version := "1.26.0"
 diff_cover := "diff-cover==12.0.0"
+# Features for `test`, `cover` and `mutants`. A project whose test features need a service
+# (a database, a sandbox) sets its own after `set allow-duplicate-variables` in justfile:
+# test_features := "--features fast-tests"
+test_features := "--all-features"
 
 default: check
 
-# Install the git hooks. lefthook will not install while core.hooksPath is set.
+# Install the git hooks. lefthook will not install while core.hooksPath is set; hooks there
+# that call the starter's scripts are accepted instead (see `just wiring`).
 setup:
     #!/usr/bin/env bash
     set -euo pipefail
     if p=$(git config core.hooksPath); then
+      if .config/scripts/wiring-check.sh --hooks-path; then
+        echo "core.hooksPath is '$p' and its hooks call the starter's scripts: nothing to install."
+        exit 0
+      fi
       echo "core.hooksPath is set to '$p', so lefthook cannot install its hooks." >&2
       echo "It is shared by every worktree of this repo. Move any hooks you need into lefthook.yml" >&2
       echo "or lefthook-local.yml, then run: git config --unset core.hooksPath && just setup" >&2
@@ -19,12 +28,14 @@ setup:
     fi
     lefthook install
 
-# Every gate runs, even after one fails; the failed ones are listed at the end.
+# Every gate runs, even after one fails; the failed ones are listed at the end. SKIP_GATES
+# (comma-separated, e.g. `lint,test`) skips gates the project's own CI already runs.
 check:
     #!/usr/bin/env bash
     set -uo pipefail
     failed=()
     for gate in wiring lints-check fmt-check lint test doc deny unused dup typos env-check; do
+      if [[ ,${SKIP_GATES:-}, == *",$gate,"* ]]; then echo "== just $gate: skipped (SKIP_GATES)" >&2; continue; fi
       echo "== just $gate" >&2
       just "$gate" || failed+=("$gate")
     done
@@ -60,8 +71,8 @@ lint-changed *args:
 # CI tests crate by crate, replace this recipe in justfile (`cargo nextest run -p ...`).
 # nextest runs no doctests, so `cargo test --doc` runs them.
 test:
-    cargo nextest run --workspace --all-features --locked --no-tests=warn --no-fail-fast
-    cargo test --doc --workspace --all-features --locked
+    cargo nextest run --workspace {{test_features}} --locked --no-tests=warn --no-fail-fast
+    cargo test --doc --workspace {{test_features}} --locked
 
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
@@ -112,8 +123,9 @@ commits base head:
 
 # Coverage floor on the lines changed since BASE (diff-cover over cargo-llvm-cov's LCOV).
 # The floor is a percentage of changed, instrumented lines; unchanged code is not counted.
+# --no-fail-fast: one failure (some fail only when instrumented) must not hide the others.
 cover base="origin/main" floor="80":
-    cargo llvm-cov nextest --workspace --all-features --locked --no-tests=warn --lcov --output-path target/lcov.info
+    cargo llvm-cov nextest --workspace {{test_features}} --locked --no-tests=warn --no-fail-fast --lcov --output-path target/lcov.info
     uvx '{{diff_cover}}' target/lcov.info --compare-branch='{{base}}' --fail-under='{{floor}}'
 
 # Run every fuzz target for SECONDS each (nightly toolchain, cargo-fuzz). A crash fails.
@@ -129,13 +141,13 @@ fuzz seconds="60":
 # Mutation testing: a mutant the tests do not catch (MISSED) fails. Extra args go to cargo
 # mutants (e.g. `--re NAME`, `--in-diff FILE`, `--shard 1/4`).
 mutants *args:
-    cargo mutants --workspace --all-features --test-tool nextest --no-shuffle {{args}}
+    cargo mutants --workspace {{test_features}} --test-tool nextest --no-shuffle {{args}}
 
 # Mutants only in the code changed since BASE (fast; for a pull request).
 mutants-diff base="origin/main":
     mkdir -p target
     git diff '{{base}}'... > target/mutants.diff
-    cargo mutants --workspace --all-features --test-tool nextest --in-diff target/mutants.diff
+    cargo mutants --workspace {{test_features}} --test-tool nextest --in-diff target/mutants.diff
 
 # Run the app with values from .env.schema and your own .env.local (docs/starter/secrets.md).
 # `cargo run` with plain environment variables works the same without Varlock.
