@@ -9,14 +9,19 @@
 # - .env and secrets/ are git-ignored.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+# `copier update -d docker=true` turns the CI job on but writes no project-owned files.
+if [[ ! -f Dockerfile ]] && grep -qsE '^[[:space:]]+docker: true' .github/workflows/rust-starter.yml; then
+  echo "docker-check: the CI docker job is on but there is no Dockerfile: run copier copy --overwrite -d docker=true (existing files are kept)" >&2
+  exit 1
+fi
 [[ -f compose.yaml ]] || exit 0
 CONFIG_SRC=${CONFIG_SRC:-crates/config/src}
 OTHER=" RUST_LOG RUST_BACKTRACE TZ SSL_CERT_FILE SSL_CERT_DIR "
 fail=0
 problem() { echo "docker-check: $*" >&2; fail=1; }
 
-# Full-line comments out; $$ is a literal dollar in compose.
-code() { grep -vE '^[[:space:]]*#' "$1" | sed 's/\$\$//g' || true; }
+# Comments out (whole lines, and from a ` #` to the end); $$ is a literal dollar in compose.
+code() { grep -vE '^[[:space:]]*#' "$1" | sed -e 's/[[:space:]]#.*$//' -e 's/\$\$//g' || true; }
 interpolated=$(code compose.yaml | grep -oE '\$\{?[A-Za-z_][A-Za-z0-9_]*' | sed -E 's/^\$\{?//' | sort -u || true)
 example=$([[ -f .env.example ]] && sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' .env.example | sort -u || true)
 [[ -f .env.example ]] || problem "compose.yaml needs a .env.example listing the variables it uses"

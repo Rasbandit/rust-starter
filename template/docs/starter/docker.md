@@ -2,6 +2,8 @@
 
 Template-owned. The `Dockerfile`, `.dockerignore`, `compose.yaml`, `.env.example` and `.hadolint.yaml` are project-owned: change them freely; `copier update` leaves them alone.
 
+Not offered when adopting (`adopt=true`): the files assume the sample crates (`crates/config`, the `app` binary). To add them to a project made with `docker=false`, run `copier copy --overwrite -d docker=true`: existing files are kept. `copier update -d docker=true` turns the CI job on but writes no files, and `just docker-check` says so.
+
 ## Try it
 ```sh
 cp .env.example .env
