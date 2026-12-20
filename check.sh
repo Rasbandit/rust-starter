@@ -4,7 +4,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(mktemp -d)
-[[ -n ${KEEP:-} ]] || trap 'rm -rf "$out" "$out.old" "$out.min" "$out.adopt" "$out.docker"' EXIT
+[[ -n ${KEEP:-} ]] || trap 'rm -rf "$out" "$out.old" "$out.min" "$out.adopt" "$out.docker" "$out.docker.tpl"' EXIT
 shellcheck "$here"/check.sh "$here"/template/.config/scripts/*.sh "$here"/template/.claude/hooks/*.sh
 actionlint "$here"/.github/workflows/*.yml
 jq -e . "$here"/.claude-plugin/marketplace.json "$here"/plugin/.claude-plugin/plugin.json >/dev/null
@@ -161,7 +161,9 @@ fi
 echo "== 7a optional container files (docker=true): env names in step, hadolint"
 for f in Dockerfile compose.yaml .env.example .dockerignore .hadolint.yaml; do [[ ! -e $f ]] || die "docker=false wrote $f"; done
 dock="$out.docker"
-uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo -d docker=true "$here" "$dock"
+# From a clean clone: a copy from a dirty tree records a commit that copier update cannot find.
+git clone -q "$here" "$dock.tpl"
+uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo -d docker=true "$dock.tpl" "$dock"
 (
   cd "$dock"
   git init -q -b main && git add -A && git -c commit.gpgsign=false commit -qm "feat: init"
