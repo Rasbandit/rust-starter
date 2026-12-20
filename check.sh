@@ -168,7 +168,7 @@ uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo -d docker
   grep -q 'docker: true' .github/workflows/rust-starter.yml || die "docker=true did not turn on the CI docker job"
   grep -q 'package-ecosystem: docker' .github/dependabot.yml || die "docker=true did not add the Dependabot docker entry"
   grep -qE '^FROM .+@sha256:[0-9a-f]{64}' Dockerfile || die "a base image is not pinned by digest"
-  grep -E '^FROM [^ ]*[:/]' Dockerfile | grep -vqE '@sha256:[0-9a-f]{64}' && die "a base image is not pinned by digest"
+  grep -vqE '@sha256:[0-9a-f]{64}' <<<"$(grep -E '^FROM [^ ]*[:/]' Dockerfile)" && die "a base image is not pinned by digest"
   just docker-check
   undo() { git checkout -q -- . && git clean -fdq; }
   sed -i "s/^    image: .*/&\n    labels: { team: \${TEAM} }/" compose.yaml

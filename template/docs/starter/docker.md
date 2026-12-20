@@ -9,6 +9,7 @@ mkdir -p secrets && printf 'my-token' > secrets/api_token && chmod 444 secrets/a
 docker compose build && docker compose run --rm app
 ```
 The log line says `api_token_set=true`: the app read `API_TOKEN_FILE=/run/secrets/api_token` as uid 65532.
+On a host with SELinux enforcing (Fedora, RHEL), label the folder first or the read fails with `Permission denied`: `chcon -Rt container_file_t secrets`.
 
 ## What the files do, and why
 - **Build cache.** cargo-chef builds the dependencies in their own layer, reused until `Cargo.toml` or `Cargo.lock` change. In GitHub Actions, `cache-to: type=gha` keeps layers between runs but not the contents of `RUN --mount=type=cache` mounts, so the registry mount only speeds local rebuilds ([Docker: cache management with GitHub Actions](https://docs.docker.com/build/ci/github-actions/cache/), [cargo-chef](https://github.com/LukeMathWalker/cargo-chef)).

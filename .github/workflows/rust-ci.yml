@@ -193,7 +193,7 @@ jobs:
         run: |
           mkdir -p secrets && echo ci-token > secrets/api_token && chmod 444 secrets/api_token
           test -f .env.example && cp .env.example .env
-          out=$(docker compose run --rm --no-build app 2>&1)
+          out=$(docker compose run --rm app 2>&1) || { echo "$out"; exit 1; }
           echo "$out"
           grep -q '"api_token_set":true' <<<"$out"
       # Fails on a high or critical vulnerability that has a fix (move the base image digest).
