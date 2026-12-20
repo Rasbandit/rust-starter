@@ -187,6 +187,10 @@ uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo -d docker
   rejects "must ignore .env" just docker-check; undo
   echo 'STALE=1' >> .env.example && sed -i "s/^    init: true\$/    init: true # \${STALE}/" compose.yaml
   rejects "compose.yaml never uses" just docker-check; undo
+  sed -i "s/^    image: .*/&\n    labels: { note: \"see #1 \${TEAM}\" }/" compose.yaml
+  rejects "uses \${TEAM}, which .env.example does not list" just docker-check; undo
+  echo 'STALE=1' >> .env.example && sed -i "s/^    image: .*/&\n    labels: { note: it's here } # \${STALE}/" compose.yaml
+  rejects "compose.yaml never uses" just docker-check; undo
   rm Dockerfile
   rejects "there is no Dockerfile: run copier copy" just docker-check; undo
   if command -v hadolint >/dev/null; then
@@ -225,8 +229,13 @@ reset "$init"
 bump="build(deps): bump tracing-subscriber from 0.3.18 to 0.3.19"
 git -c commit.gpgsign=false commit -q --allow-empty --author "dependabot[bot] <bot@example.com>" -m "$bump"
 commit 'Revert "feat: add login with a long enough subject"'
+commit 'Revert "Revert "feat: add login""'
+commit 'Reapply "feat: add login"'
 .config/scripts/commit-msg.sh --range "$init" HEAD
-echo "ok: a Dependabot subject and a git revert subject pass in CI"
+echo 'Revert "Revert "feat: add login""' > msg && .config/scripts/commit-msg.sh msg
+echo "ok: a Dependabot subject and git revert subjects (a revert of a revert too) pass in CI and the hook"
+commit 'Revert "Revert "anything at all""'
+rejects "bad commit subject" .config/scripts/commit-msg.sh --range "$init" HEAD; reset "$init"
 commit "$bump"
 rejects "bad commit subject" .config/scripts/commit-msg.sh --range "$init" HEAD; reset "$init"
 commit 'Revert "anything at all"'
@@ -261,6 +270,13 @@ rejects "cannot move" just lints
 reset "$init"
 above $'[workspace.lints.clippy]\n  print_stdout = "deny"'
 rejects "cannot move" just lints; reset "$init"
+above $'[ workspace.lints.clippy ] # spaced\n# Our CLI prints on purpose.\nprint_stdout = "allow"\n\n[workspace.lints.rust]\n# nothing yet'
+just lints && just lints-check
+grep -qx 'clippy.print_stdout = "allow"' lints.toml || die "just lints dropped a lint under a spaced header"
+grep -qx '# Our CLI prints on purpose.' lints.toml || die "just lints dropped a comment in a moved table"
+if grep -qE '^\[ *workspace\.lints\.' Cargo.toml; then die "just lints left a spaced or empty lint table above its block"; fi
+echo "ok: spaced headers and empty tables move or go; comments in a moved table are kept"
+reset "$init"
 echo 'rust.missing_docs = "deny"' >> lints.toml && just lints
 owned=(clippy.toml deny.toml docs/shared-modules.md docs/brief.md crates/app/Cargo.toml AGENTS.md CLAUDE.md
   justfile .gitignore rust-toolchain.toml rustfmt.toml .github/dependabot.yml .claude/settings.json .env.schema

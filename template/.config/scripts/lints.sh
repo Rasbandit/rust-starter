@@ -20,22 +20,28 @@ above=$(awk -v m="$marker" '$0 == m { exit } { print }' Cargo.toml)
 # One matcher for lint table headers, trailing comment allowed. Inside such a table only
 # blank lines, comments and one-line `key = value` entries are understood; anything else stops
 # the script before it writes, so nothing is lost.
-header='^\[workspace\.lints(\.[a-z]+)?\][[:space:]]*(#.*)?$'
+# Spaces inside the brackets are allowed (`[ workspace.lints.clippy ]`), as TOML does. Standalone
+# comments in a table move with it, so a note on why a lint is set is kept.
+header='^[[:space:]]*\[[[:space:]]*workspace\.lints(\.[a-z]+)?[[:space:]]*\][[:space:]]*(#.*)?$'
 moved=$(H=$header awk '
-  /^[[:space:]]*\[/ { sec = ""; if ($0 ~ ENVIRON["H"]) { sec = $0; sub(/\].*/, "", sec); sub(/^\[workspace\.lints\.?/, "", sec) ; sec = sec == "" ? "-" : sec }
-    else if ($0 ~ /^[[:space:]]*\[workspace\.lints/) { print "BAD " $0; exit }
+  /^[[:space:]]*\[/ { sec = ""; if ($0 ~ ENVIRON["H"]) { sec = $0; sub(/\].*/, "", sec); gsub(/[[:space:]]/, "", sec); sub(/^\[workspace\.lints\.?/, "", sec) ; sec = sec == "" ? "-" : sec }
+    else if ($0 ~ /^[[:space:]]*\[[[:space:]]*workspace\.lints/) { print "BAD " $0; exit }
     next }
-  sec == "" || /^[[:space:]]*(#.*)?$/ { next }
+  sec == "" || /^[[:space:]]*$/ { next }
+  /^[[:space:]]*#/ { sub(/^[[:space:]]*/, ""); print; next }
   /^[a-z][a-z0-9_.-]* = / && gsub(/[[{]/, "&") == gsub(/[]}]/, "&") { print (sec == "-" ? "" : sec ".") $0; next }
   { print "BAD " $0; exit }' <<<"$above")
 bad=$(grep -m1 '^BAD ' <<<"$moved" || true)
 [[ -z $bad ]] || fail "Cargo.toml: cannot move '${bad#BAD }' into lints.toml; move that table there by hand"
-if [[ -n $moved ]]; then
+# Any lint table above the block goes, an empty one too: left there it would be a duplicate key.
+if grep -qE "$header" <<<"$above"; then
   [[ $check != --check ]] || fail "Cargo.toml has its own [workspace.lints] tables: run 'just lints' to move them to lints.toml"
   norm() { sed -E 's/[[:space:]]*#.*//; s/[[:space:]]+/ /g' "$@"; }
   known=$(mktemp)
   { norm .config/lints.toml; awk '/^[a-z]/ { print $1 }' lints.toml; } > "$known"
   while IFS= read -r line; do
+    [[ -n $line ]] || continue
+    if [[ $line == '#'* ]]; then echo "$line" >> lints.toml; continue; fi
     n=$(norm <<<"$line"); key=${line%% *}
     grep -qxF "$n" "$known" || grep -qxF "$key" "$known" || echo "$line" >> lints.toml
   done <<<"$moved"
