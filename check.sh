@@ -198,7 +198,8 @@ says '<run><--filter=#web><--inject><vars><--><echo><hi>' env PATH="$vl:$PATH" S
 says '<run><--inject><vars><--><cargo><run><-q>' env PATH="$vl:$PATH" STUB_VERSION="$want" just run -q || die "just run must go through varlock unfiltered"
 rejects "varlock $want wanted, found '0.0.0'" env PATH="$vl:$PATH" STUB_VERSION=0.0.0 just varlock-run '' true
 # Each argument must reach the command as one word, never re-read by a shell.
-says '<run><--inject><vars><--><printf><%s|><a b><$(touch pwned)>' env PATH="$vl:$PATH" STUB_VERSION="$want" just varlock-run '' printf '%s|' 'a b' '$(touch pwned)' || die "varlock-run split or ran an argument"
+sub="\$(touch pwned)"
+says "<run><--inject><vars><--><printf><%s|><a b><$sub>" env PATH="$vl:$PATH" STUB_VERSION="$want" just varlock-run '' printf '%s|' 'a b' "$sub" || die "varlock-run split or ran an argument"
 [[ ! -e pwned ]] || die "varlock-run ran \$(...) from an argument"
 says "<run><--filter=#it's><--inject>" env PATH="$vl:$PATH" STUB_VERSION="$want" just varlock-run "#it's" true || die "varlock-run broke on a quote in the filter"
 says '<cargo><run><--><--name><x y>' env PATH="$vl:$PATH" STUB_VERSION="$want" just run -- --name 'x y' || die "just run split an argument"
@@ -209,7 +210,8 @@ if command -v varlock >/dev/null; then
   says 'api_token_set=true' just run || die "just run did not pass the .env.local value"
   LOG_FORMAT=xml just run >"$log" 2>&1 && die "varlock accepted an invalid LOG_FORMAT"
   says '^{"timestamp"' env LOG_FORMAT=json just run || die "a shell env var did not win over the files"
-  says '^got=info,unset$' env -u API_TOKEN just varlock-run LOG_FILTER sh -c 'echo "got=$LOG_FILTER,${API_TOKEN:-unset}"' || die "varlock-run --filter did not limit the variables"
+  says '^LOG_FILTER=info$' env -u API_TOKEN just varlock-run LOG_FILTER env || die "varlock-run --filter dropped the variable it names"
+  grep -q '^API_TOKEN=' "$log" && die "varlock-run --filter passed a variable it does not name"
   rm .env.local
   echo "ok: just run takes values from a command in .env.local; the shell wins; types are checked"
 else
