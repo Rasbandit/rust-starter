@@ -299,7 +299,7 @@ echo "ok: an update from the previous release keeps project.just, the project's 
 echo "== 9c copier update keeps the sample crates, fuzz/ and docs/brief.md a first copy wrote"
 (
   cd "$out.old" && git clone -q "$here" tpl && cd tpl
-  echo 'one more rule' >> template/docs/starter/rules.md && git -c commit.gpgsign=false commit -qam "feat: next"
+  echo 'one more rule' >> template/docs/starter/rules.md.jinja && git -c commit.gpgsign=false commit -qam "feat: next"
   cd .. && mkdir p && cd p
   uvx copier copy --quiet --defaults --vcs-ref=HEAD~1 -d project_name=demo ../tpl .
   git init -q -b main && echo '// mine' >> crates/telemetry/src/lib.rs && git add -A && git -c commit.gpgsign=false commit -qm init
