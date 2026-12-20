@@ -8,11 +8,14 @@
 # Without origin/main, --shared-all lints the whole workspace. Exits 1 when clippy fails.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+features=()
+# shellcheck source=SCRIPTDIR/lint-features.sh
+source .config/scripts/lint-features.sh
 # Without origin/main there is no branch to compare: pre-push lints the workspace.
 if ! base=$(git merge-base HEAD origin/main 2>/dev/null); then
   if [[ ${1:-} == --shared-all ]]; then
     echo "lint-changed: no origin/main: cargo clippy --workspace" >&2
-    exec cargo clippy --workspace --no-deps --all-targets --all-features --locked -- -D warnings >&2
+    exec cargo clippy --workspace --no-deps --all-targets "${features[@]}" --locked -- -D warnings >&2
   fi
   base=$(git rev-parse HEAD)
 fi
@@ -36,4 +39,4 @@ else
   (($#)) || exit 0
 fi
 echo "lint-changed: cargo clippy $*" >&2
-cargo clippy "$@" --no-deps --all-targets --all-features --locked -- -D warnings >&2
+cargo clippy "$@" --no-deps --all-targets "${features[@]}" --locked -- -D warnings >&2

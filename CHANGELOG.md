@@ -8,6 +8,7 @@
 - `just lints`: spaced headers (`[ workspace.lints.clippy ]`) and empty lint tables no longer leave a duplicate table; comments in a moved table move with it.
 - Commit check: a revert of a revert (`Revert "Revert "...""`, `Reapply "..."`) passes.
 - `just docker-check`: a ` #` inside a quoted YAML value no longer hides the variables after it.
+- `lint_features` (default `--all-features`): `just lint`, `just doc`, `just debt` and the pre-push and Stop hook script (`lint-changed.sh`) use it, so a project whose features exclude each other sets its own.
 - README: a typos baseline uses `extend-identifiers` or `extend-ignore-re`, not `extend-words`.
 
 ### Optional container files

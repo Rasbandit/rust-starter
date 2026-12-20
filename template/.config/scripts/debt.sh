@@ -5,15 +5,18 @@
 # one at a time. Advisories cargo-deny reports are printed for deny.toml, not written.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+features=()
+# shellcheck source=SCRIPTDIR/lint-features.sh
+source .config/scripts/lint-features.sh
 .config/scripts/lints.sh
 # Every lint is capped at warn, so all crates build and all hits come out in one pass. The cap is
 # passed to clippy-driver and rustdoc only, so dependencies keep the fingerprints `just lint`
 # uses and are not rebuilt. Both feature passes run, like `just lint`.
 json() {
   export CARGO_BUILD_WARNINGS=allow
-  cargo clippy --workspace --all-targets --all-features --message-format=json -q -- --cap-lints=warn
+  cargo clippy --workspace --all-targets "${features[@]}" --message-format=json -q -- --cap-lints=warn
   cargo clippy --workspace --all-targets --message-format=json -q -- --cap-lints=warn
-  RUSTDOCFLAGS="--cap-lints=warn" cargo doc --workspace --no-deps --all-features --message-format=json -q
+  RUSTDOCFLAGS="--cap-lints=warn" cargo doc --workspace --no-deps "${features[@]}" --message-format=json -q
 }
 hits=$(json 2>/dev/null \
   | jq -r 'select(.reason == "compiler-message" and .message.level == "warning" and .message.code != null)

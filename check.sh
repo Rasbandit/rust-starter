@@ -473,6 +473,15 @@ echo "ok: a shared change: the Stop hook says to run just lint; pre-push lints t
 git update-ref -d refs/remotes/origin/main; reset "$init"
 says '^lint-changed: no origin/main: cargo clippy --workspace$' .config/scripts/lint-changed.sh --shared-all \
   || { cat "$log"; die "without origin/main pre-push did not lint the workspace"; }
+printf '\nlint_features := "--features no-such-feature"\n' >> justfile
+rejects "no-such-feature" .config/scripts/lint-changed.sh --shared-all
+reset "$init"
+# Quoted the way `just lint` (a shell) reads it: one --features value holding two features.
+printf "\nlint_features := \"--features 'app/dhat-heap telemetry/otel'\"\n" >> justfile
+.config/scripts/lint-changed.sh --shared-all >"$log" 2>&1 \
+  || { cat "$log"; die "lint-changed split a quoted lint_features unlike just lint"; }
+reset "$init"
+echo "ok: lint-changed uses the project's lint_features, quoted as just lint reads it"
 single="$out.old/single" && mkdir -p "$single/src" "$single/.config"
 cp -R .config/scripts "$single/.config/"
 (
