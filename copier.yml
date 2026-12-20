@@ -28,9 +28,11 @@ _exclude:
   - "{% if not docker or adopt or _copier_operation == 'update' %}.env.example*{% endif %}"
   - "{% if not docker or adopt or _copier_operation == 'update' %}.hadolint.yaml{% endif %}"
   - "{% if not docker or adopt %}docs/starter/docker.md{% endif %}"
-  # The nightly fuzz and mutation workflow (the `nightly` question). Off: neither render has it,
-  # so `copier update` neither adds it nor deletes a copy the project kept (delete it by hand).
-  - "{% if not nightly %}.github/workflows/rust-starter-nightly.yml{% endif %}"
+  # The nightly fuzz and mutation workflow (the `nightly` question). Off, a copy does not write
+  # it. An update always renders it: excluding it there would make copier delete a copy the
+  # project kept (when the old answers had it on), and copier never re-adds one the project
+  # deleted, so an update keeps whatever the project has.
+  - "{% if not nightly and _copier_operation != 'update' %}.github/workflows/rust-starter-nightly.yml{% endif %}"
   - "~*"
   - "*.py[co]"
   - "__pycache__"

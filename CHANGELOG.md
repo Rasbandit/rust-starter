@@ -3,7 +3,7 @@
 ## Unreleased
 ### Required checks, optional nightly, review follow-ups
 - `.config/scripts/require-checks.sh OWNER/REPO`: a ruleset that requires every `rust-starter.yml` job on a new repo (`--dry-run` prints it). It refuses a repo older than a week or one with a ruleset or branch protection.
-- `nightly` question (on for a new project, off when adopting) for `rust-starter-nightly.yml`. Off, `copier update` neither adds nor deletes it.
+- `nightly` question (on for a new project, off when adopting) for `rust-starter-nightly.yml`. `copier update` never adds or deletes it: it refreshes a copy the project has.
 - `just lints`: spaced headers (`[ workspace.lints.clippy ]`) and empty lint tables no longer leave a duplicate table; comments in a moved table move with it.
 - Commit check: a revert of a revert (`Revert "Revert "...""`, `Reapply "..."`) passes.
 - `just docker-check`: a ` #` inside a quoted YAML value no longer hides the variables after it.
