@@ -186,6 +186,18 @@ says '^{"timestamp"' env LOG_FORMAT_FILE="$log.fmt" cargo run -q || die "LOG_FOR
 says 'api_token_set=true' env API_TOKEN=tok-plain cargo run -q || die "a plain env var did not reach the app"
 rejects "set API_TOKEN or API_TOKEN_FILE, not both" env API_TOKEN=a API_TOKEN_FILE="$log.fmt" cargo run -q
 echo "ok: NAME_FILE and plain env vars reach the app without Varlock"
+# A stub stands in for Varlock, so the recipe project recipes build on is checked without it.
+vl=$(mktemp -d -p "$stub")
+cat >"$vl/varlock" <<'STUB'
+#!/bin/sh
+if [ "$1" = --version ]; then echo "$STUB_VERSION"; else printf '<%s>' "$@"; fi
+STUB
+chmod +x "$vl/varlock"
+want=$(sed -n 's/^varlock_version := "\(.*\)"$/\1/p' .config/starter.just)
+says '<run><--filter=#web><--inject><vars><--><echo><hi>' env PATH="$vl:$PATH" STUB_VERSION="$want" just varlock-run '#web' echo hi || die "varlock-run did not pass the filter and command"
+says '<run><--inject><vars><--><cargo><run><-q>' env PATH="$vl:$PATH" STUB_VERSION="$want" just run -q || die "just run must go through varlock unfiltered"
+rejects "varlock $want wanted, found '0.0.0'" env PATH="$vl:$PATH" STUB_VERSION=0.0.0 just varlock-run '' true
+echo "ok: varlock-run checks the version and passes the filter and command; just run uses it"
 if command -v varlock >/dev/null; then
   echo "API_TOKEN=exec(\`echo tok-from-a-local-command\`)" > .env.local
   git check-ignore -q .env.local || die ".env.local is not ignored"
