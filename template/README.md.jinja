@@ -2,7 +2,8 @@
 
 `just setup` once (needs `lefthook`, `gitleaks`, `cargo-deny`, `cargo-shear`, `cargo-nextest`, `typos`, `jq`, `uv`, Node for `npx`), `just check` before a pull request, `just cover` for the coverage floor on changed lines.
 Run: `cargo run` (settings from environment variables), or `just run` with your own `.env.local` (see `docs/starter/secrets.md`).
-Slow checks run nightly in CI: `just fuzz` (nightly Rust, `cargo-fuzz`) and `just mutants` (`cargo-mutants`). Profiling: `docs/starter/profiling.md`.
+{% if nightly %}Slow checks run nightly in CI: {% else %}Slow checks, by hand: {% endif %}`just fuzz` (nightly Rust, `cargo-fuzz`) and `just mutants` (`cargo-mutants`). Profiling: `docs/starter/profiling.md`.
+New GitHub repo: after the first CI run, `.config/scripts/require-checks.sh OWNER/REPO` makes its checks required (never run it on an existing repo; it refuses one).
 {%- if not adopt %}
 New project: run the `project-kickoff` skill in Claude Code.
 {%- endif %}

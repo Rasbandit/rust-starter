@@ -20,9 +20,25 @@ OTHER=" RUST_LOG RUST_BACKTRACE TZ SSL_CERT_FILE SSL_CERT_DIR "
 fail=0
 problem() { echo "docker-check: $*" >&2; fail=1; }
 
-# Comments out (whole lines, and from a ` #` to the end); $$ is a literal dollar in compose.
-code() { grep -vE '^[[:space:]]*#' "$1" | sed -e 's/[[:space:]]#.*$//' -e 's/\$\$//g' || true; }
-interpolated=$(code compose.yaml | grep -oE '\$\{?[A-Za-z_][A-Za-z0-9_]*' | sed -E 's/^\$\{?//' | sort -u || true)
+# compose.yaml without comments: a `#` at the start or after a space, outside a quoted scalar
+# (`"see #1 ${X}"` keeps ${X}). A quote opens a scalar only where one can start (after a space,
+# `[`, `{` or `,`), so the apostrophe in `echo it's # note` is not one. $$ is a literal dollar.
+yaml_code() {
+  awk '{
+    out = ""; q = ""; n = length($0)
+    for (i = 1; i <= n; i++) {
+      c = substr($0, i, 1); p = i > 1 ? substr($0, i - 1, 1) : " "
+      if (q == "") {
+        if (c == "#" && p ~ /[ \t]/) break
+        if ((c == "\"" || c == "\047") && p ~ /[ \t[{,]/) q = c
+      } else if (q == "\"" && c == "\\") { out = out c; i++; c = substr($0, i, 1) }
+      else if (c == q) q = ""
+      out = out c
+    }
+    if (out !~ /^[ \t]*$/ || n == 0) print out
+  }' "$1" | sed -e 's/\$\$//g'
+}
+interpolated=$(yaml_code compose.yaml | grep -oE '\$\{?[A-Za-z_][A-Za-z0-9_]*' | sed -E 's/^\$\{?//' | sort -u || true)
 example=$([[ -f .env.example ]] && sed -nE 's/^([A-Za-z_][A-Za-z0-9_]*)=.*/\1/p' .env.example | sort -u || true)
 [[ -f .env.example ]] || problem "compose.yaml needs a .env.example listing the variables it uses"
 for n in $interpolated; do
@@ -33,7 +49,7 @@ for n in $example; do
 done
 
 # Keys under each `environment:` block, map (`KEY: v`) or list (`- KEY=v`) form.
-env_keys=$(code compose.yaml | awk '
+env_keys=$(yaml_code compose.yaml | awk '
   { match($0, /^ */); ind = RLENGTH }
   inenv && ind <= envind && $0 !~ /^[[:space:]]*$/ { inenv = 0 }
   inenv { k = $0; sub(/^[[:space:]]*(-[[:space:]]*)?/, "", k); sub(/[=:].*/, "", k); gsub(/["\047]/, "", k); if (k != "") print k; next }
@@ -42,7 +58,8 @@ env_keys=$(code compose.yaml | awk '
 grep -qx '!inline' <<<"$env_keys" && problem "write compose.yaml environment: as a block (one KEY: value per line)"
 # Dockerfile ENV keys (KEY=value pairs, or the old `ENV KEY value`), continuation lines joined.
 if [[ -f Dockerfile ]]; then
-  env_keys+=$'\n'$(code Dockerfile | awk '
+  # A Dockerfile comment is a whole line; a `#` later in a line is not one.
+  env_keys+=$'\n'$(grep -vE '^[[:space:]]*#' Dockerfile | awk '
     { line = line $0 } /\\$/ { sub(/\\$/, " ", line); next }
     toupper(line) ~ /^[[:space:]]*ENV[[:space:]]/ {
       sub(/^[[:space:]]*[A-Za-z]+[[:space:]]+/, "", line)
