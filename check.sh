@@ -3,13 +3,14 @@
 # the clean project and to reject a bad example. KEEP=1 keeps the temp dir.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-out=$(mktemp -d)
-[[ -n ${KEEP:-} ]] || trap 'rm -rf "$out" "$out.old" "$out.min" "$out.adopt" "$out.docker" "$out.docker.tpl" "$out.docker.adopt"' EXIT
+out=$(mktemp -d) stub=$(mktemp -d)
+[[ -n ${KEEP:-} ]] || trap 'rm -rf "$stub" "$out" "$out.old" "$out.min" "$out.adopt" "$out.docker" "$out.docker.tpl" "$out.docker.adopt"' EXIT
 shellcheck "$here"/check.sh "$here"/template/.config/scripts/*.sh "$here"/template/.claude/hooks/*.sh
 actionlint "$here"/.github/workflows/*.yml
 jq -e . "$here"/.claude-plugin/marketplace.json "$here"/plugin/.claude-plugin/plugin.json >/dev/null
 die() { echo "FAIL: $*" >&2; exit 1; }
 unpinned() { grep -HnE '^\s*(- )?uses:' "$@" | grep -vE 'uses: \./|@[0-9a-f]{40}( |$)'; }
+grep -q 'extend-identifiers' "$here/README.md" || die "README must point adopters at extend-identifiers, not extend-words, for a typos baseline"
 
 uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$here" "$out"
 cd "$out"
@@ -58,6 +59,44 @@ actionlint .github/workflows/rust-starter*.yml
 grep -qF "skip-gates: \${{ vars.RUST_STARTER_SKIP_GATES }}" .github/workflows/rust-starter.yml \
   || die "the project workflow does not pass skip-gates from its repository variable"
 echo "ok: the rendered workflows lint clean and pass skip-gates"
+
+echo "== required checks only on a new repo"
+cat > "$stub/gh" <<'GH'
+#!/usr/bin/env bash
+# A stand-in for gh: answers from $GH_CREATED, $GH_RULESETS and $GH_PROTECTED, never calls GitHub.
+case "$*" in
+  *"--jq .created_at"*) echo "$GH_CREATED" ;;
+  *"--jq .default_branch"*) echo main ;;
+  *"/rulesets --jq length"*) echo "$GH_RULESETS" ;;
+  *"/protection"*)
+    case $GH_PROTECTED in
+      1) echo '{}' ;;
+      0) echo "gh: Branch not protected (HTTP 404)" >&2; exit 1 ;;
+      *) echo "gh: Must have admin rights to Repository. (HTTP 403)" >&2; exit 1 ;;
+    esac ;;
+  *) echo "stub gh: unexpected call: $*" >&2; exit 3 ;;
+esac
+GH
+chmod +x "$stub/gh"
+gh_now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+required() { # required CMD...: the contexts the dry run would require, comma-separated
+  env GH_CREATED="$gh_now" GH_RULESETS=0 GH_PROTECTED=0 PATH="$stub:$PATH" "$@" --dry-run \
+    | jq -r '[.rules[0].parameters.required_status_checks[] | select(.integration_id == 15368) | .context] | join(",")'
+}
+req=.config/scripts/require-checks.sh
+GH_CREATED=2020-01-01T00:00:00Z GH_RULESETS=0 GH_PROTECTED=0 PATH=$stub:$PATH rejects "not a new repo" $req demo/app --dry-run
+GH_CREATED=$gh_now GH_RULESETS=1 GH_PROTECTED=0 PATH=$stub:$PATH rejects "already has a ruleset" $req demo/app --dry-run
+GH_CREATED=$gh_now GH_RULESETS=0 GH_PROTECTED=1 PATH=$stub:$PATH rejects "already has branch protection" $req demo/app --dry-run
+GH_CREATED=$gh_now GH_RULESETS=0 GH_PROTECTED=403 PATH=$stub:$PATH rejects "cannot read branch protection" $req demo/app --dry-run
+[[ $(required $req demo/app) == "rust / scope,rust / check,rust / msrv,rust / coverage,rust / commits,rust / secrets" ]] \
+  || die "require-checks would not require every rust-ci.yml job: $(required $req demo/app)"
+for j in $(required $req demo/app | tr ',' '\n' | sed 's#^rust / ##'); do
+  grep -q "^  $j:$" "$here/.github/workflows/rust-ci.yml" || die "require-checks requires $j, which rust-ci.yml does not have"
+done
+while read -r j; do
+  [[ $j == docker || ,$(required $req demo/app), == *",rust / $j,"* ]] || die "rust-ci.yml job $j is not required by require-checks.sh"
+done < <(sed -nE '/^jobs:/,$ s/^  ([a-z-]+):$/\1/p' "$here/.github/workflows/rust-ci.yml")
+echo "ok: on a new repo it requires rust / scope, check, msrv, coverage, commits and secrets; it refuses an old or protected repo"
 
 echo "== retired template paths: copier update would delete them, even a project's own ci.yml"
 outputs() { git -C "$here" ls-tree -r --name-only "$1" -- template | sed -e 's#^template/##' -e 's#\.jinja$##' | sort -u; }
@@ -173,6 +212,7 @@ uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo -d docker
   grep -qE '^FROM .+@sha256:[0-9a-f]{64}' Dockerfile || die "a base image is not pinned by digest"
   grep -vqE '@sha256:[0-9a-f]{64}' <<<"$(grep -E '^FROM [^ ]*[:/]' Dockerfile)" && die "a base image is not pinned by digest"
   just docker-check
+  [[ $(required .config/scripts/require-checks.sh demo/app) == *",rust / docker" ]] || die "require-checks with docker=true does not require rust / docker"
   undo() { git checkout -q -- . && git clean -fdq; }
   sed -i "s/^    image: .*/&\n    labels: { team: \${TEAM} }/" compose.yaml
   rejects ".env.example does not list" just docker-check; undo
