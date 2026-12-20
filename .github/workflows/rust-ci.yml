@@ -4,8 +4,8 @@ name: rust-ci
 on:
   workflow_call:
     secrets:
-      private-git-key:
-        description: Read-only deploy key for private-git-url; empty on fork pull requests
+      private_git_key:
+        description: Read-only deploy key for private_git_url; empty on fork pull requests
         required: false
     inputs:
       self-test:
@@ -26,10 +26,10 @@ on:
           any `just check` gate (e.g. lint,test), plus msrv and cover for those jobs
         type: string
         default: ''
-      private-git-url:
+      private_git_url:
         description: >-
           https URL of one private git dependency (e.g. https://github.com/Org/repo). With the
-          private-git-key secret, cargo fetches it over SSH; empty means no private dependency
+          private_git_key secret, cargo fetches it over SSH; empty means no private dependency
         type: string
         default: ''
       docker:
@@ -73,12 +73,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { fetch-depth: 0 } # origin/main is the copy detector's baseline
       # Private git dependency: the key lives in ssh-agent memory only; github.com's host key is pinned.
-      - if: inputs.private-git-url != ''
+      - if: inputs.private_git_url != ''
         env:
-          KEY: ${{ secrets.private-git-key }}
-          URL: ${{ inputs.private-git-url }}
+          KEY: ${{ secrets.private_git_key }}
+          URL: ${{ inputs.private_git_url }}
         run: |
-          if [ -z "$KEY" ]; then echo "::warning::private-git-key is not available (fork pull request?)"; exit 0; fi
+          if [ -z "$KEY" ]; then echo "::warning::private_git_key is not available (fork pull request?)"; exit 0; fi
           known_hosts="$RUNNER_TEMP/github_known_hosts"
           echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$known_hosts"
           eval "$(ssh-agent -s)" > /dev/null
@@ -124,12 +124,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { fetch-depth: 0 }
       # Private git dependency: the key lives in ssh-agent memory only; github.com's host key is pinned.
-      - if: inputs.private-git-url != ''
+      - if: inputs.private_git_url != ''
         env:
-          KEY: ${{ secrets.private-git-key }}
-          URL: ${{ inputs.private-git-url }}
+          KEY: ${{ secrets.private_git_key }}
+          URL: ${{ inputs.private_git_url }}
         run: |
-          if [ -z "$KEY" ]; then echo "::warning::private-git-key is not available (fork pull request?)"; exit 0; fi
+          if [ -z "$KEY" ]; then echo "::warning::private_git_key is not available (fork pull request?)"; exit 0; fi
           known_hosts="$RUNNER_TEMP/github_known_hosts"
           echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$known_hosts"
           eval "$(ssh-agent -s)" > /dev/null
@@ -167,12 +167,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { fetch-depth: 0 }
       # Private git dependency: the key lives in ssh-agent memory only; github.com's host key is pinned.
-      - if: inputs.private-git-url != ''
+      - if: inputs.private_git_url != ''
         env:
-          KEY: ${{ secrets.private-git-key }}
-          URL: ${{ inputs.private-git-url }}
+          KEY: ${{ secrets.private_git_key }}
+          URL: ${{ inputs.private_git_url }}
         run: |
-          if [ -z "$KEY" ]; then echo "::warning::private-git-key is not available (fork pull request?)"; exit 0; fi
+          if [ -z "$KEY" ]; then echo "::warning::private_git_key is not available (fork pull request?)"; exit 0; fi
           known_hosts="$RUNNER_TEMP/github_known_hosts"
           echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$known_hosts"
           eval "$(ssh-agent -s)" > /dev/null
