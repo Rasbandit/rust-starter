@@ -2,10 +2,22 @@ _min_copier_version: "9.15.0"
 _subdirectory: template
 # The sample crates, fuzz/ and docs/brief.md are written by a first copy only: never when adopting,
 # and never by `copier update`, which would add crates an older project's Cargo.toml cannot build.
+# .env.schema and .cargo/mutants.toml describe the sample crates, so adopting skips them too.
 _exclude:
   - "{% if adopt or _copier_operation == 'update' %}crates{% endif %}"
   - "{% if adopt or _copier_operation == 'update' %}fuzz{% endif %}"
   - "{% if adopt or _copier_operation == 'update' %}docs/brief.md{% endif %}"
+  - "{% if adopt %}.env.schema{% endif %}"
+  - "{% if adopt %}.cargo/mutants.toml{% endif %}"
+  # Retired: paths an older release wrote that this one does not. `copier update` deletes any
+  # such path, even one the project rewrote as its own (its ci.yml), unless it is excluded here:
+  # copier renders the old release with these excludes too, so it no longer sees them as removed.
+  # `just wiring` lists the ones still holding an unchanged old starter copy, to delete by hand.
+  # Renaming or removing a template file adds its old path here and to wiring-check.sh.
+  - ".github/workflows/ci.yml"
+  - "scripts/commit-msg.sh"
+  - "scripts/debt.sh"
+  - "scripts/lints.sh"
   - "~*"
   - "*.py[co]"
   - "__pycache__"

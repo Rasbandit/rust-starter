@@ -1,7 +1,9 @@
 # Project-owned: `copier update` never touches this file. Add your recipes here.
 # The starter's recipes live in .config/starter.just (template-owned). A recipe here, or in
-# project.just, with the same name replaces the starter's (e.g. a per-crate `test`).
+# project.just, with the same name replaces the starter's (e.g. a per-crate `test`); so does a
+# variable (e.g. `test_features`).
 set allow-duplicate-recipes
+set allow-duplicate-variables
 
 import? 'project.just'
 import '.config/starter.just'
