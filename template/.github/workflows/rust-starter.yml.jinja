@@ -15,3 +15,7 @@ permissions:
 jobs:
   rust:
     uses: {{ starter_repo }}/.github/workflows/rust-ci.yml@{{ _copier_conf.vcs_ref_hash }}
+    with:
+      # Gates your own CI already runs, e.g. `lint,test,cover`: set the repository variable
+      # RUST_STARTER_SKIP_GATES (Settings, Secrets and variables, Actions, Variables).
+      skip-gates: {% raw %}${{ vars.RUST_STARTER_SKIP_GATES }}{% endraw %}
