@@ -74,6 +74,7 @@ done
 echo "ok: every path an older release wrote is excluded from copier's removal and known to just wiring"
 grep -q 'config::VARS' docs/starter/rules.md || die "a new project's rules lost the sample-crate rules"
 
+[[ -f .github/workflows/rust-starter-nightly.yml ]] || die "a new project lacks the nightly workflow"
 git ls-files --error-unmatch fuzz/Cargo.lock >/dev/null || die "fuzz/Cargo.lock is not committed (nightly fuzzing would float)"
 echo "== clean project passes every gate"
 just check
@@ -306,7 +307,9 @@ adopt="$out.adopt" && mkdir -p "$adopt/.github/workflows" "$adopt/.claude"
   git init -q -b main && git add -A && git -c commit.gpgsign=false commit -qm "feat: ours"
   uvx copier copy --quiet --defaults --overwrite --vcs-ref=HEAD -d project_name=demo -d adopt=true "$here" .
   git diff --exit-code || die "adopting overwrote a project file"
-  for f in crates fuzz docs/brief.md .env.schema .cargo/mutants.toml; do [[ ! -e $f ]] || die "adopting wrote $f"; done
+  for f in crates fuzz docs/brief.md .env.schema .cargo/mutants.toml .github/workflows/rust-starter-nightly.yml; do
+    [[ ! -e $f ]] || die "adopting wrote $f"
+  done
   if grep -E "config::VARS|crates/telemetry|lets only .app." docs/starter/rules.md; then die "adopted rules name the sample crates"; fi
   grep -q "ban .anyhow. in .deny.toml." docs/starter/rules.md || die "adopted rules lost the anyhow rule"
   [[ -f .config/starter.just && -f .github/workflows/rust-starter.yml ]] || die "adopting skipped template files"
@@ -381,8 +384,11 @@ echo "== 9c copier update keeps the sample crates, fuzz/ and docs/brief.md a fir
   uvx copier update --quiet --defaults --vcs-ref=HEAD -d adopt=true
   git diff --exit-code -- crates fuzz docs/brief.md .env.schema .cargo/mutants.toml \
     || die "copier update -d adopt=true deleted or changed project files"
+  echo '# mine' >> .github/workflows/rust-starter-nightly.yml && git add -A && git -c commit.gpgsign=false commit -qm mine
+  uvx copier update --quiet --defaults --vcs-ref=HEAD -d nightly=false
+  grep -q '^# mine' .github/workflows/rust-starter-nightly.yml || die "copier update -d nightly=false deleted the project's nightly workflow"
 )
-echo "ok: an update refreshes template-owned files and leaves crates/, fuzz/, docs/brief.md alone, also when it turns adopt on"
+echo "ok: an update refreshes template-owned files and leaves crates/, fuzz/, docs/brief.md alone, also when it turns adopt or nightly off"
 
 echo "== 12 Stop hook lints only changed crates, committed work included"
 hook() { echo "{\"cwd\": \"$out/crates\"}" | .claude/hooks/lint-changed.sh; }
