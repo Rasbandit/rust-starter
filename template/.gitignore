@@ -4,6 +4,9 @@ lefthook-local.yml
 # Your own values or secret commands for Varlock (docs/starter/secrets.md). Never commit these.
 .env.local
 .env.*.local
+# compose.yaml's values and the secret files it mounts (docs/starter/docker.md).
+.env
+/secrets/
 # Fuzzing, mutation testing, profiling output
 /fuzz/target
 /fuzz/corpus

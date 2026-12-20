@@ -4,7 +4,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(mktemp -d)
-[[ -n ${KEEP:-} ]] || trap 'rm -rf "$out" "$out.old" "$out.min" "$out.adopt"' EXIT
+[[ -n ${KEEP:-} ]] || trap 'rm -rf "$out" "$out.old" "$out.min" "$out.adopt" "$out.docker"' EXIT
 shellcheck "$here"/check.sh "$here"/template/.config/scripts/*.sh "$here"/template/.claude/hooks/*.sh
 actionlint "$here"/.github/workflows/*.yml
 jq -e . "$here"/.claude-plugin/marketplace.json "$here"/plugin/.claude-plugin/plugin.json >/dev/null
@@ -157,6 +157,44 @@ if command -v varlock >/dev/null; then
 else
   echo "skip: varlock not installed, just run not exercised"
 fi
+
+echo "== 7a optional container files (docker=true): env names in step, hadolint"
+for f in Dockerfile compose.yaml .env.example .dockerignore .hadolint.yaml; do [[ ! -e $f ]] || die "docker=false wrote $f"; done
+dock="$out.docker"
+uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo -d docker=true "$here" "$dock"
+(
+  cd "$dock"
+  git init -q -b main && git add -A && git -c commit.gpgsign=false commit -qm "feat: init"
+  grep -q 'docker: true' .github/workflows/rust-starter.yml || die "docker=true did not turn on the CI docker job"
+  grep -q 'package-ecosystem: docker' .github/dependabot.yml || die "docker=true did not add the Dependabot docker entry"
+  grep -qE '^FROM .+@sha256:[0-9a-f]{64}' Dockerfile || die "a base image is not pinned by digest"
+  grep -E '^FROM [^ ]*[:/]' Dockerfile | grep -vqE '@sha256:[0-9a-f]{64}' && die "a base image is not pinned by digest"
+  just docker-check
+  undo() { git checkout -q -- . && git clean -fdq; }
+  sed -i "s/^    image: .*/&\n    labels: { team: \${TEAM} }/" compose.yaml
+  rejects ".env.example does not list" just docker-check; undo
+  echo 'STALE=1' >> .env.example
+  rejects "compose.yaml never uses" just docker-check; undo
+  sed -i 's/^      LOG_FORMAT: json$/&\n      LOG_FILTR: debug/' compose.yaml
+  rejects "LOG_FILTR is set for the container but" just docker-check; undo
+  sed -i 's/^    environment:$/    environment: [LOG_FORMAT=json]/' compose.yaml
+  rejects "environment: as a block" just docker-check; undo
+  printf 'ENV TZ=UTC \\\n    API_TOKN=x\n' >> Dockerfile
+  rejects "API_TOKN is set for the container but" just docker-check; undo
+  sed -i '/^\.env$/d' .gitignore
+  rejects "must ignore .env" just docker-check; undo
+  if command -v hadolint >/dev/null; then
+    just hadolint
+    echo 'USER root' >> Dockerfile
+    rejects "DL3002" just hadolint; undo
+  else
+    echo "skip: hadolint not installed"
+  fi
+  echo '# mine' >> Dockerfile && git add -A && git -c commit.gpgsign=false commit -qm "feat: my Dockerfile"
+  uvx copier update --quiet --defaults --vcs-ref=HEAD -d docker=false
+  grep -q '^# mine' Dockerfile && [[ -f compose.yaml && -f .env.example ]] || die "copier update with docker=false deleted container files"
+)
+echo "ok: docker=false writes no container files; docker=true pins images, and its env names stay in step"
 
 echo "== 8 commit messages"
 commit "feat: add login" && .config/scripts/commit-msg.sh --range "$init" HEAD

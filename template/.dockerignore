@@ -1,0 +1,8 @@
+# Only what cargo reads reaches the build: never target/, .git, .env, secrets or
+# rust-toolchain.toml (the builder image pins the toolchain; the file would download another).
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!.cargo
+**/target

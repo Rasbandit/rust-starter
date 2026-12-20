@@ -19,3 +19,6 @@ jobs:
       # Gates your own CI already runs, e.g. `lint,test,cover`: set the repository variable
       # RUST_STARTER_SKIP_GATES (Settings, Secrets and variables, Actions, Variables).
       skip-gates: {% raw %}${{ vars.RUST_STARTER_SKIP_GATES }}{% endraw %}
+{%- if docker %}
+      docker: true
+{%- endif %}
