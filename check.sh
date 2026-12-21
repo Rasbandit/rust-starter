@@ -93,7 +93,7 @@ strip_fixture() { # a target dir with crates.io crates (serde; md-5, whose libra
   rm -rf "$1" && mkdir -p "$1" && cd "$1"
   local io='source = "registry+https://github.com/rust-lang/crates.io-index"' git='source = "git+https://github.com/Org/private?rev=a#a"'
   printf '[[package]]\nname = "%s"\nversion = "0.1.0"\n%s\n\n' room-core "$git" rc-proto "$git" serde "$io" md-5 "$io" \
-    corp-secret 'source = "registry+https://crates.corp.example/index"' > Cargo.lock
+    c "$git" libc "$io" corp-secret 'source = "registry+https://crates.corp.example/index"' > Cargo.lock
   printf '[[package]]\nname = "app"\nversion = "0.1.0"\n' >> Cargo.lock
   local p h=0123456789abcdef
   for p in target/debug target/llvm-cov-target/debug target/wasm32v1-none/release; do
@@ -108,8 +108,12 @@ strip_fixture() { # a target dir with crates.io crates (serde; md-5, whose libra
   # The newer build-dir layout: no .fingerprint/, each package in build/<pkg>/<hash>/; a build
   # script's output names no checkout, so only the stripper can remove it.
   p=target/new/debug
-  mkdir -p "$p/build/serde/$h/out" "$p/build/serde/$h/fingerprint" "$p/build/room-core/$h/out" "$p/deps" target/nextest/ci target/tmp
-  touch "$p/build/serde/$h/out/libserde-$h.rlib" "$p/deps/libserde-$h.rlib" "$p/deps/libroom_core-$h.rlib" target/nextest/ci/junit.xml target/tmp/x
+  mkdir -p "$p/build/serde/$h/out" "$p/build/serde/$h/fingerprint" "$p/build/room-core/$h/out" "$p/deps" target/nextest/ci target/tmp \
+    target/doc/app/build/serde target/..hidden
+  touch "$p/build/serde/$h/out/libserde-$h.rlib" "$p/deps/libserde-$h.rlib" "$p/deps/libroom_core-$h.rlib" target/nextest/ci/junit.xml target/tmp/x \
+    target/doc/app/build/serde/index.html target/..hidden/x
+  # Git crate `c` writes libc-<hash>.rlib, the name of crates.io libc's library.
+  touch target/debug/deps/libc-fedcba9876543210.rlib "target/debug/deps/liblibc-$h.rlib"
   echo "private generated code" > "$p/build/room-core/$h/out/gen.rs"
   touch target/lcov.info target/CACHEDIR.TAG target/llvm-cov-target/a.profraw target/llvm-cov-target/demo.profdata
   mkdir -p target/doc/app cargo/git/checkouts/private-1 cargo/git/db/private-1
@@ -132,7 +136,10 @@ strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
     || die "the stripper left reports, docs or CARGO_HOME/git"
   [[ -f target/new/debug/build/serde/$h/out/libserde-$h.rlib && -f target/new/debug/deps/libserde-$h.rlib ]] || die "the stripper dropped a crates.io crate in the newer layout"
   [[ ! -e target/new/debug/build/room-core && ! -e target/new/debug/deps/libroom_core-$h.rlib ]] || die "the stripper left a git crate in the newer layout"
-  [[ ! -e target/nextest && ! -e target/tmp ]] || die "the stripper left a directory that is not a profile"
+  [[ ! -e target/nextest && ! -e target/tmp && ! -e target/doc && ! -e target/..hidden ]] || die "the stripper left a directory that is not a profile"
+  [[ ! -e target/debug/deps/libc-fedcba9876543210.rlib && -f target/debug/deps/liblibc-$h.rlib ]] || die "the stripper kept a git crate named like a crates.io library"
+  strip_fixture "$sf/w"
+  CARGO_HOME=$PWD/cargo "$strip" target/ >"$log" 2>&1 && [[ -f target/debug/deps/libserde-$h.rlib ]] || { cat "$log"; die "the stripper given target/ (trailing slash) dropped crates.io crates"; }
   strip_fixture "$sf/w"
   echo "/home/runner/.cargo/git/checkouts/private-1/a/src/lib.rs" > target/debug/deps/serde-0123456789abcdef.d
   CARGO_HOME=$PWD/cargo rejects "still name a git checkout" "$strip" target
@@ -151,14 +158,22 @@ strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
 rm -rf "$sf"
 echo "ok: rust-ci.yml saves from main only, after the stripper; the stripper keeps crates.io crates and drops git and workspace ones"
 
-echo "== workflows: one runner setting, never our own runners for forks"
-[[ $(grep -cF 'runs-on: &runner' "$ci") == 1 && $(grep -cE 'runs-on: [^*]' "$ci") == 1 ]] || die "rust-ci.yml must write the runner expression once (a YAML anchor), not per job"
+echo "== workflows: one runner setting per class (heavy, light), never our own runners for forks"
+[[ $(grep -cF 'runs-on: &heavy' "$ci") == 1 && $(grep -cF 'runs-on: &light' "$ci") == 1 && $(grep -cE 'runs-on: [^*]' "$ci") == 2 ]] \
+  || die "rust-ci.yml must write each runner expression once (YAML anchors &heavy and &light), not per job"
 for job in $(yq '.jobs | keys | .[]' "$ci"); do
+  case $job in check | msrv | coverage | docker) class=heavy ;; *) class=light ;; esac
   # Not head.repo.fork: head.repo is null once the fork is deleted, and null would pick our runners.
-  [[ $(yq "explode(.) | .jobs.$job.runs-on" "$ci") == "\${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on || '\"ubuntu-latest\"') }}" ]] \
-    || die "rust-ci.yml job $job does not take its runner from the runs-on input with the fork guard"
+  [[ $(yq "explode(.) | .jobs.$job.runs-on" "$ci") == "\${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-$class || '\"ubuntu-latest\"') }}" ]] \
+    || die "rust-ci.yml job $job does not take its runner from inputs.runs-on-$class with the fork guard"
 done
-echo "ok: every rust-ci.yml job runs on inputs.runs-on, forks on ubuntu-latest"
+# Every reusable job has a class: a job with no class is a bug (it would ignore the project's runners).
+nightly="$here/.github/workflows/rust-nightly.yml"
+for job in $(yq '.jobs | keys | .[]' "$nightly"); do
+  [[ $(yq "explode(.) | .jobs.$job.runs-on" "$nightly") == "\${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-heavy || '\"ubuntu-latest\"') }}" ]] \
+    || die "rust-nightly.yml job $job does not take its runner from inputs.runs-on-heavy"
+done
+echo "ok: build jobs run on inputs.runs-on-heavy, the rest on inputs.runs-on-light, forks on ubuntu-latest; nightly jobs are heavy"
 min=$(sed -n 's/^_min_copier_version: "\(.*\)"/\1/p' "$here/copier.yml")
 uvx "copier@$min" copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$here" "$out.old"
 unpinned "$out.old"/.github/workflows/rust-starter*.yml && die "copier $min does not pin the shared workflow"
@@ -173,8 +188,9 @@ echo "ok: settings deny bypasses and .env.local reads; the CI concurrency group 
 actionlint .github/workflows/rust-starter*.yml
 grep -qF "skip-gates: \${{ vars.RUST_STARTER_SKIP_GATES }}" .github/workflows/rust-starter.yml \
   || die "the project workflow does not pass skip-gates from its repository variable"
-grep -qF "runs-on: \${{ vars.RUNNER_LABELS }}" .github/workflows/rust-starter.yml \
-  || die "the project workflow does not pass runs-on from the RUNNER_LABELS repository variable"
+{ grep -qF "runs-on-heavy: \${{ vars.RUNNER_LABELS_HEAVY }}" .github/workflows/rust-starter.yml \
+  && grep -qF "runs-on-light: \${{ vars.RUNNER_LABELS_LIGHT }}" .github/workflows/rust-starter.yml; } \
+  || die "the project workflow does not pass the runners from RUNNER_LABELS_HEAVY and RUNNER_LABELS_LIGHT"
 echo "ok: the rendered workflows lint clean and pass skip-gates"
 
 echo "== required checks only on a new repo"

@@ -32,7 +32,7 @@ hash='-[0-9a-f]{16}'
 
 prune_others() { # DIR: remove what under DIR is neither a profile nor an ancestor of one
   local e
-  for e in "$1"/* "$1"/.[!.]*; do
+  for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do
     [[ -e $e || -L $e ]] || continue
     if grep -qxF -- "$e" <<<"$profiles"; then continue; fi
     if grep -qxF -- "$e" <<<"$ancestors"; then prune_others "$e"; continue; fi
@@ -41,12 +41,19 @@ prune_others() { # DIR: remove what under DIR is neither a profile nor an ancest
   done
 }
 
+dirs=()
 for dir in "$@"; do
+  dir=${dir%/}
   [[ -d $dir ]] || continue
+  dirs+=("$dir")
+  rm -rf -- "$dir/doc" # rendered docs name no checkout, so the leak check below cannot see them
   # A profile directory (target/debug, target/<triple>/release, target/llvm-cov-target/debug, ...)
-  # holds deps/, build/ or .fingerprint/. The newer build-dir layout has no .fingerprint/: each
-  # package is build/<pkg>/<hash>/ with its own fingerprint/ and out/.
-  profiles=$(find "$dir" -type d \( -name deps -o -name build -o -name .fingerprint \) -prune -printf '%h\n' | sort -u)
+  # holds .fingerprint/, or in the newer build-dir layout build/<pkg>/<hash>/fingerprint/. Any other
+  # directory named deps or build is not one, and goes with the rest below.
+  profiles=$(find "$dir" -type d \( -name deps -o -name build -o -name .fingerprint \) -prune -printf '%h\n' | sort -u \
+    | while IFS= read -r p; do
+        if [[ -d $p/.fingerprint ]] || compgen -G "$p/build/*/*/fingerprint" >/dev/null; then echo "$p"; fi
+      done)
   while IFS= read -r profile; do
     [[ -n $profile ]] || continue
     find "$profile" -mindepth 1 -maxdepth 1 ! -name deps ! -name build ! -name .fingerprint -exec rm -rf -- {} +
@@ -67,10 +74,13 @@ for dir in "$@"; do
       else
         find "$profile/$sub" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
       fi
-      # And by name, for a git or workspace package whose name a kept one covers (libfoo vs foo).
+      # And by name, for a git or workspace package whose name a kept one covers: crate `c` writes
+      # deps/libc-<hash>.rlib, which crates.io `libc` would keep. The lib prefix only in deps/, where
+      # library files live; .fingerprint/libc-<hash> is crates.io libc's own.
       if [[ -n $drop ]]; then
+        prefix=; [[ $sub == deps ]] && prefix='(lib)?'
         find "$profile/$sub" -mindepth 1 -maxdepth 1 -regextype posix-extended \
-          -regex ".*/($drop)($hash(\..*)?)?" -exec rm -rf -- {} +
+          -regex ".*/$prefix($drop)($hash(\..*)?)?" -exec rm -rf -- {} +
       fi
     done
   done <<<"$profiles"
@@ -86,11 +96,12 @@ done
 rm -rf -- "$cargo_home/git"
 
 # grep -q stops at the first match; 1 is clean, and any other status (an unreadable file) fails.
+((${#dirs[@]})) || { echo "cache-strip-private: no target directory among: $*" >&2; exit 1; }
 status=0
-grep -rqF -- /git/checkouts/ "$@" || status=$?
+grep -rqF -- /git/checkouts/ "${dirs[@]}" || status=$?
 if ((status != 1)); then
   echo "::error::cache-strip-private: files still name a git checkout, or a file could not be read; not saving:" >&2
-  grep -rlF -- /git/checkouts/ "$@" 2>&1 | head -n 5 >&2 || true
+  grep -rlF -- /git/checkouts/ "${dirs[@]}" 2>&1 | head -n 5 >&2 || true
   exit 1
 fi
-echo "cache-strip-private: kept $(du -sh "$@" 2>/dev/null | awk '{print $1}' | paste -sd ' ' -)"
+echo "cache-strip-private: kept $(du -sh "${dirs[@]}" 2>/dev/null | awk '{print $1}' | paste -sd ' ' -)"

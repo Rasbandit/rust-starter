@@ -36,10 +36,17 @@ on:
         description: Lint, build, run and scan the container (projects rendered with docker=true)
         type: boolean
         default: false
-      runs-on:
+      runs-on-heavy:
         description: >-
-          Runner labels as JSON, e.g. '["self-hosted","linux"]'; empty means ubuntu-latest. Pull
-          requests from forks always run on ubuntu-latest, never on your own machines
+          Runner labels as JSON for the jobs that build Rust or images (check, msrv, coverage,
+          docker), e.g. '["self-hosted","heavy"]'; empty means ubuntu-latest. Pull requests whose
+          code is not from this repo always run on ubuntu-latest, never on your own machines
+        type: string
+        default: ''
+      runs-on-light:
+        description: >-
+          Runner labels as JSON for the jobs that build nothing (scope, commits, secrets), e.g.
+          '["self-hosted","light"]'; empty means ubuntu-latest. Same fork rule
         type: string
         default: ''
 permissions:
@@ -56,7 +63,7 @@ jobs:
   # A docs-only pull request skips the Rust build: msrv and coverage are skipped (skipped jobs
   # count as passed for required checks) and check runs only wiring and typos.
   scope:
-    runs-on: &runner ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
+    runs-on: &light ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-light || '"ubuntu-latest"') }}
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.scope.outputs.rust }}
@@ -75,7 +82,7 @@ jobs:
   # typos); the Rust build and the rest of `just check` run only when Rust may have changed.
   check:
     needs: scope
-    runs-on: *runner
+    runs-on: &heavy ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-heavy || '"ubuntu-latest"') }}
     timeout-minutes: 30
     env:
       RUST: ${{ needs.scope.outputs.rust }}
@@ -165,7 +172,7 @@ jobs:
   msrv:
     needs: scope
     if: needs.scope.outputs.rust == 'true' && !contains(format(',{0},', inputs.skip-gates), ',msrv,')
-    runs-on: *runner
+    runs-on: *heavy
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -203,7 +210,7 @@ jobs:
     if: >-
       needs.scope.outputs.rust == 'true'
       && !contains(format(',{0},', inputs.skip-gates), ',cover,')
-    runs-on: *runner
+    runs-on: *heavy
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -243,7 +250,7 @@ jobs:
       - *cache-save
   commits:
     if: github.event_name == 'pull_request'
-    runs-on: *runner
+    runs-on: *light
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -254,7 +261,7 @@ jobs:
           SCRIPT: ${{ inputs.self-test && 'template/' || '' }}.config/scripts/commit-msg.sh
         run: '"$SCRIPT" --range "$BASE" "$HEAD"'
   secrets:
-    runs-on: *runner
+    runs-on: *light
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -266,7 +273,7 @@ jobs:
   # under compose (secret file, non-root user) and scanned. Nothing is pushed.
   docker:
     if: inputs.docker || inputs.self-test
-    runs-on: *runner
+    runs-on: *heavy
     timeout-minutes: 30
     env:
       IMAGE: ci-image

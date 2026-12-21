@@ -13,6 +13,12 @@ on:
         description: How long each fuzz target runs
         type: number
         default: 300
+      runs-on-heavy:
+        description: >-
+          Runner labels as JSON for both jobs (fuzz and mutants build Rust), e.g.
+          '["self-hosted","heavy"]'; empty means ubuntu-latest
+        type: string
+        default: ''
 permissions:
   contents: read
 env:
@@ -20,7 +26,7 @@ env:
   DIR: ${{ inputs.self-test && 'demo' || '.' }}
 jobs:
   fuzz:
-    runs-on: ubuntu-latest
+    runs-on: &heavy ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-heavy || '"ubuntu-latest"') }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -44,7 +50,7 @@ jobs:
           name: fuzz-artifacts
           path: ${{ env.DIR }}/fuzz/artifacts
   mutants:
-    runs-on: ubuntu-latest
+    runs-on: *heavy
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
