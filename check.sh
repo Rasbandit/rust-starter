@@ -197,6 +197,8 @@ grep -qF "skip-gates: \${{ vars.RUST_STARTER_SKIP_GATES }}" .github/workflows/ru
 { grep -qF "runs-on-heavy: \${{ vars.RUNNER_LABELS_HEAVY }}" .github/workflows/rust-starter.yml \
   && grep -qF "runs-on-light: \${{ vars.RUNNER_LABELS_LIGHT }}" .github/workflows/rust-starter.yml; } \
   || die "the project workflow does not pass the runners from RUNNER_LABELS_HEAVY and RUNNER_LABELS_LIGHT"
+grep -qF "runs-on-heavy: \${{ vars.RUNNER_LABELS_HEAVY }}" .github/workflows/rust-starter-nightly.yml \
+  || die "the nightly workflow does not pass runs-on-heavy from RUNNER_LABELS_HEAVY"
 echo "ok: the rendered workflows lint clean and pass skip-gates"
 
 echo "== required checks only on a new repo"
