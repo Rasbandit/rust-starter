@@ -49,7 +49,8 @@ prune_others() { # DIR: remove what under DIR is neither a profile nor an ancest
 dirs=()
 for dir in "$@"; do
   dir=${dir%/}
-  [[ -d $dir ]] || continue
+  if [[ ! -e $dir && ! -L $dir ]]; then continue; fi
+  [[ -d $dir && ! -L $dir ]] || { echo "cache-strip-private: $dir is not a directory" >&2; exit 1; }
   dirs+=("$dir")
   # Rendered docs (target/doc, target/<triple>/doc, llvm-cov's) name no checkout, so the leak check
   # below cannot see them; and a module path can mimic a profile's layout inside them.

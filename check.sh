@@ -162,6 +162,9 @@ strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
   strip_fixture "$sf/w"
   rm -rf target
   CARGO_HOME=$PWD/cargo "$strip" target >"$log" 2>&1 && [[ ! -e cargo/git ]] || { cat "$log"; die "the stripper failed without a target directory, or left CARGO_HOME/git"; }
+  rm -rf target && echo "/home/runner/.cargo/git/checkouts/private-1/a/src/lib.rs" > target
+  CARGO_HOME=$PWD/cargo rejects "is not a directory" "$strip" target
+  strip_fixture "$sf/w"
   rm Cargo.lock
   CARGO_HOME=$PWD/cargo rejects "Cargo.lock not found" "$strip" target
 )
