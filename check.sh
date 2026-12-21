@@ -75,11 +75,11 @@ for job in $(yq '.jobs | keys | .[]' "$ci"); do
     prev=$(yq "explode(.) | .jobs.$job.steps[$((i - 1))]" "$ci")
     grep -q 'run: .config/scripts/cache-strip-private.sh target' <<<"$prev" || die "$job saves its cache without the stripper just before"
     [[ $(yq '.if' <<<"$prev") == $(yq "explode(.) | .jobs.$job.steps[$i].if" "$ci") ]] || die "$job: the stripper and the save run under different conditions"
-    yq "explode(.) | .jobs.$job.steps[$i].if" "$ci" | grep -qF "github.ref == 'refs/heads/main'" || die "$job saves its cache outside main"
+    grep -qF "github.ref == 'refs/heads/main'" <<<"$(yq "explode(.) | .jobs.$job.steps[$i].if" "$ci")" || die "$job saves its cache outside main"
   done
 done
 [[ $saves == 3 ]] || die "check, msrv and coverage should each save a cache, found $saves saves"
-yq '.jobs.coverage.if' "$ci" | grep -q pull_request && die "coverage must also run on main, or its cache is never saved"
+grep -q pull_request <<<"$(yq '.jobs.coverage.if' "$ci")" && die "coverage must also run on main, or its cache is never saved"
 [[ $(yq '.env.CARGO_INCREMENTAL' "$ci") == 0 && $(yq '.env.CARGO_PROFILE_DEV_DEBUG' "$ci") == line-tables-only ]] \
   || die "rust-ci.yml must build without incremental state and with line tables only"
 strip_fixture() { # a target dir with a crates.io crate (serde), a git one (room-core) and a workspace one (app)
