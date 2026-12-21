@@ -4,6 +4,11 @@ name: rust-ci
 on:
   workflow_call:
     secrets:
+      CACHE_S3_SECRET:
+        description: >-
+          Write key of the runner's S3 cache bucket. Usually an environment secret of
+          cache-environment, which the jobs see without passing it
+        required: false
       private_git_key:
         description: Read-only deploy key for private_git_url; fork pull requests get none, so their jobs fail
         required: false
@@ -41,6 +46,17 @@ on:
           Runner labels as JSON for the jobs that build Rust or images (check, msrv, coverage,
           docker), e.g. '["self-hosted","heavy"]'; empty means ubuntu-latest. Pull requests whose
           code is not from this repo always run on ubuntu-latest, never on your own machines
+        type: string
+        default: ''
+      cache-environment:
+        description: >-
+          GitHub environment (deployment branches: main only) whose secret CACHE_S3_SECRET is the
+          write key of the runner's S3 cache bucket, for runners whose own key is read-only. Used
+          only on main; empty means none (GitHub's cache, or the runner's own key)
+        type: string
+        default: ''
+      cache-s3-key-id:
+        description: Access key id that goes with CACHE_S3_SECRET (cache-environment)
         type: string
         default: ''
       runs-on-light:
@@ -83,6 +99,7 @@ jobs:
   check:
     needs: scope
     runs-on: &heavy ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-heavy || '"ubuntu-latest"') }}
+    environment: ${{ github.ref == 'refs/heads/main' && inputs.cache-environment || '' }}
     timeout-minutes: 30
     env:
       RUST: ${{ needs.scope.outputs.rust }}
@@ -162,6 +179,10 @@ jobs:
         working-directory: ${{ env.DIR }}
       - &cache-save
         if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        # The write key (cache-environment) on this step only; runs-on/cache ignores it without a bucket.
+        env:
+          AWS_ACCESS_KEY_ID: ${{ inputs.cache-s3-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CACHE_S3_SECRET }}
         uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
         with:
           path: |
@@ -173,6 +194,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.rust == 'true' && !contains(format(',{0},', inputs.skip-gates), ',msrv,')
     runs-on: *heavy
+    environment: ${{ github.ref == 'refs/heads/main' && inputs.cache-environment || '' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -211,6 +233,7 @@ jobs:
       needs.scope.outputs.rust == 'true'
       && !contains(format(',{0},', inputs.skip-gates), ',cover,')
     runs-on: *heavy
+    environment: ${{ github.ref == 'refs/heads/main' && inputs.cache-environment || '' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

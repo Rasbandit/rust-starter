@@ -8,6 +8,7 @@
   - It handles both cargo build-dir layouts (the newer `build/<pkg>/<hash>/` one has no `.fingerprint/`) and removes anything in `target/` that is not a profile.
   - If any file still names a git checkout, or a file cannot be read, it fails the job, so nothing is saved.
   - With no `target/` (every build gate skipped) it passes: there is no build output to leak.
+  - Runners whose S3 cache key is read-only: new inputs `cache-environment` and `cache-s3-key-id`. On main, check, msrv and coverage use that environment, and only the save step gets its `CACHE_S3_SECRET`. `rust-starter.yml` passes the repository variables `CACHE_WRITER_ENVIRONMENT` and `CACHE_S3_KEY_ID`; unset changes nothing.
   - Outside CI (`CI` not `true`) it refuses to run unless `CARGO_HOME` is set, so a run by hand does not delete the developer's `~/.cargo/git`.
   - A public repo with a private git dependency now gets a cache too; until now it saved none.
 - Coverage also runs on main, against `HEAD` (no changed lines), so its instrumented build is cached for pull requests.

@@ -79,6 +79,13 @@ for job in $(yq '.jobs | keys | .[]' "$ci"); do
   done
 done
 [[ $saves == 3 ]] || die "check, msrv and coverage should each save a cache, found $saves saves"
+# Read-only runner keys: the write key comes from an environment that only main uses.
+for job in check msrv coverage; do
+  [[ $(yq ".jobs.$job.environment" "$ci") == "\${{ github.ref == 'refs/heads/main' && inputs.cache-environment || '' }}" ]] \
+    || die "$job must take the cache-environment only on main"
+done
+[[ $(yq 'explode(.) | .jobs.check.steps[] | select(.uses // "" | test("cache/save")) | .env.AWS_SECRET_ACCESS_KEY' "$ci") == "\${{ secrets.CACHE_S3_SECRET }}" ]] \
+  || die "the cache save step must get the write key (CACHE_S3_SECRET) itself"
 # rust-toolchain.toml says stable: without the rustc version a new release hits the old key, rebuilds
 # everything and never saves. Cargo.toml holds rust-version, msrv's toolchain.
 for job in check msrv coverage; do
