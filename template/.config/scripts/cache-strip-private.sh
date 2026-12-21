@@ -46,12 +46,15 @@ for dir in "$@"; do
   dir=${dir%/}
   [[ -d $dir ]] || continue
   dirs+=("$dir")
-  rm -rf -- "$dir/doc" # rendered docs name no checkout, so the leak check below cannot see them
+  # Rendered docs (target/doc, target/<triple>/doc, llvm-cov's) name no checkout, so the leak check
+  # below cannot see them; and a module path can mimic a profile's layout inside them.
+  find "$dir" -maxdepth 3 -type d -name doc -prune -exec rm -rf -- {} +
   # A profile directory (target/debug, target/<triple>/release, target/llvm-cov-target/debug, ...)
   # holds .fingerprint/, or in the newer build-dir layout build/<pkg>/<hash>/fingerprint/. Any other
   # directory named deps or build is not one, and goes with the rest below.
   profiles=$(find "$dir" -type d \( -name deps -o -name build -o -name .fingerprint \) -prune -printf '%h\n' | sort -u \
     | while IFS= read -r p; do
+        [[ $p == */doc/* ]] && continue
         if [[ -d $p/.fingerprint ]] || compgen -G "$p/build/*/*/fingerprint" >/dev/null; then echo "$p"; fi
       done)
   while IFS= read -r profile; do

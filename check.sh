@@ -109,7 +109,7 @@ strip_fixture() { # a target dir with crates.io crates (serde; md-5, whose libra
   # script's output names no checkout, so only the stripper can remove it.
   p=target/new/debug
   mkdir -p "$p/build/serde/$h/out" "$p/build/serde/$h/fingerprint" "$p/build/room-core/$h/out" "$p/deps" target/nextest/ci target/tmp \
-    target/doc/app/build/serde target/..hidden
+    target/doc/app/build/serde target/..hidden target/wasm32v1-none/doc/priv/build/serde/x/fingerprint
   touch "$p/build/serde/$h/out/libserde-$h.rlib" "$p/deps/libserde-$h.rlib" "$p/deps/libroom_core-$h.rlib" target/nextest/ci/junit.xml target/tmp/x \
     target/doc/app/build/serde/index.html target/..hidden/x
   # Git crate `c` writes libc-<hash>.rlib, the name of crates.io libc's library.
@@ -136,7 +136,7 @@ strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
     || die "the stripper left reports, docs or CARGO_HOME/git"
   [[ -f target/new/debug/build/serde/$h/out/libserde-$h.rlib && -f target/new/debug/deps/libserde-$h.rlib ]] || die "the stripper dropped a crates.io crate in the newer layout"
   [[ ! -e target/new/debug/build/room-core && ! -e target/new/debug/deps/libroom_core-$h.rlib ]] || die "the stripper left a git crate in the newer layout"
-  [[ ! -e target/nextest && ! -e target/tmp && ! -e target/doc && ! -e target/..hidden ]] || die "the stripper left a directory that is not a profile"
+  [[ ! -e target/nextest && ! -e target/tmp && ! -e target/doc && ! -e target/..hidden && ! -e target/wasm32v1-none/doc ]] || die "the stripper left a directory that is not a profile"
   [[ ! -e target/debug/deps/libc-fedcba9876543210.rlib && -f target/debug/deps/liblibc-$h.rlib ]] || die "the stripper kept a git crate named like a crates.io library"
   strip_fixture "$sf/w"
   CARGO_HOME=$PWD/cargo "$strip" target/ >"$log" 2>&1 && [[ -f target/debug/deps/libserde-$h.rlib ]] || { cat "$log"; die "the stripper given target/ (trailing slash) dropped crates.io crates"; }
