@@ -2,6 +2,7 @@
 
 ## Unreleased
 ### Faster CI
+- The starter stays network-neutral: `check.sh` fails if any tracked file other than docs names a LAN address or a `LAN_*` variable. A project's CI profile (runners, mirrors, caches) lives in the project and reaches the shared workflows only as inputs.
 - Rust jobs cache crates.io crates only, through `runs-on/cache`. It behaves like actions/cache and stores in the runner's S3 bucket (`RUNS_ON_S3_BUCKET_CACHE`) when one is set.
   - Before each save from main, `.config/scripts/cache-strip-private.sh` keeps only crates.io crates (a keep-list, so a renamed `[lib]` of a git dependency is removed too) and removes profile outputs, coverage data and `~/.cargo/git`.
   - Cache keys include the rustc version and `Cargo.toml`, so a new stable release or an MSRV bump saves a fresh cache.

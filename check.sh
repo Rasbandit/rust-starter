@@ -194,6 +194,11 @@ for job in $(yq '.jobs | keys | .[]' "$nightly"); do
     || die "rust-nightly.yml job $job does not take its runner from inputs.runs-on-heavy"
 done
 echo "ok: build jobs run on inputs.runs-on-heavy, the rest on inputs.runs-on-light, forks on ubuntu-latest; nightly jobs are heavy"
+# Public and network-neutral: a project's CI profile (runners, mirrors, caches) lives in the
+# project and reaches these workflows only as inputs. No LAN address or LAN_* variable here.
+lan=$(git -C "$here" ls-files -z | grep -zv -e '\.md$' -e '^check\.sh$' | (cd "$here" && xargs -0 grep -nIE '10\.0\.20\.[0-9]|(^|[^A-Za-z0-9_])LAN_[A-Z]' --)) \
+  && die "LAN addresses or LAN_* variables in the starter: $lan"
+echo "ok: no LAN address or LAN_* variable in the starter"
 min=$(sed -n 's/^_min_copier_version: "\(.*\)"/\1/p' "$here/copier.yml")
 uvx "copier@$min" copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$here" "$out.old"
 unpinned "$out.old"/.github/workflows/rust-starter*.yml && die "copier $min does not pin the shared workflow"
