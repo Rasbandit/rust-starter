@@ -7,6 +7,7 @@
   - Cache keys include the rustc version and `Cargo.toml`, so a new stable release or an MSRV bump saves a fresh cache.
   - It handles both cargo build-dir layouts (the newer `build/<pkg>/<hash>/` one has no `.fingerprint/`) and removes anything in `target/` that is not a profile.
   - If any file still names a git checkout, or a file cannot be read, it fails the job, so nothing is saved.
+  - With no `target/` (every build gate skipped) it passes: there is no build output to leak.
   - Outside CI (`CI` not `true`) it refuses to run unless `CARGO_HOME` is set, so a run by hand does not delete the developer's `~/.cargo/git`.
   - A public repo with a private git dependency now gets a cache too; until now it saved none.
 - Coverage also runs on main, against `HEAD` (no changed lines), so its instrumented build is cached for pull requests.

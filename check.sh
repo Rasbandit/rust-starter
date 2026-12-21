@@ -158,6 +158,10 @@ strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
   mkdir -p home/.cargo/git/checkouts/private-1
   (unset CI CARGO_HOME && export HOME=$PWD/home && rejects "outside CI" "$strip" target) || exit 1
   [[ -d home/.cargo/git/checkouts/private-1 ]] || die "the stripper run outside CI deleted ~/.cargo/git"
+  # Every build gate skipped: no target/, so nothing to leak; the save must still go ahead.
+  strip_fixture "$sf/w"
+  rm -rf target
+  CARGO_HOME=$PWD/cargo "$strip" target >"$log" 2>&1 && [[ ! -e cargo/git ]] || { cat "$log"; die "the stripper failed without a target directory, or left CARGO_HOME/git"; }
   rm Cargo.lock
   CARGO_HOME=$PWD/cargo rejects "Cargo.lock not found" "$strip" target
 )

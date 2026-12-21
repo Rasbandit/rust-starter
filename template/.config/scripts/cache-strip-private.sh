@@ -104,7 +104,8 @@ done
 rm -rf -- "$cargo_home/git"
 
 # grep -q stops at the first match; 1 is clean, and any other status (an unreadable file) fails.
-((${#dirs[@]})) || { echo "cache-strip-private: no target directory among: $*" >&2; exit 1; }
+# No target directory (every build gate skipped): no build output to leak, nothing to check.
+((${#dirs[@]})) || { echo "cache-strip-private: no target directory among: $*; only the registry is saved"; exit 0; }
 status=0
 grep -rqF -- /git/checkouts/ "${dirs[@]}" || status=$?
 if ((status != 1)); then
