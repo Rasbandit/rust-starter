@@ -82,16 +82,24 @@ done
 grep -q pull_request <<<"$(yq '.jobs.coverage.if' "$ci")" && die "coverage must also run on main, or its cache is never saved"
 [[ $(yq '.env.CARGO_INCREMENTAL' "$ci") == 0 && $(yq '.env.CARGO_PROFILE_DEV_DEBUG' "$ci") == line-tables-only ]] \
   || die "rust-ci.yml must build without incremental state and with line tables only"
-strip_fixture() { # a target dir with a crates.io crate (serde), a git one (room-core) and a workspace one (app)
+strip_fixture() { # a target dir with crates.io crates (serde; md-5, whose library is md5), git ones
+  # (room-core; rc-proto, whose library is rcp), a workspace one (app) and one from another registry (corp-secret)
   rm -rf "$1" && mkdir -p "$1" && cd "$1"
-  printf '[[package]]\nname = "room-core"\nversion = "0.1.0"\nsource = "git+https://github.com/Org/private?rev=a#a"\n\n[[package]]\nname = "serde"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n\n[[package]]\nname = "app"\nversion = "0.1.0"\n' > Cargo.lock
+  local io='source = "registry+https://github.com/rust-lang/crates.io-index"' git='source = "git+https://github.com/Org/private?rev=a#a"'
+  printf '[[package]]\nname = "%s"\nversion = "0.1.0"\n%s\n\n' room-core "$git" rc-proto "$git" serde "$io" md-5 "$io" \
+    corp-secret 'source = "registry+https://crates.corp.example/index"' > Cargo.lock
+  printf '[[package]]\nname = "app"\nversion = "0.1.0"\n' >> Cargo.lock
   local p h=0123456789abcdef
   for p in target/debug target/llvm-cov-target/debug target/wasm32v1-none/release; do
-    mkdir -p "$p/deps" "$p/build/room-core-$h/out" "$p/.fingerprint/serde-$h" "$p/.fingerprint/room-core-$h" "$p/incremental/x" "$p/build/serde/$h/out" "$p/build/room-core/$h/out"
+    mkdir -p "$p/deps" "$p/build/room-core-$h/out" "$p/.fingerprint/serde-$h" "$p/.fingerprint/room-core-$h" "$p/incremental/x" "$p/build/serde/$h/out" "$p/build/room-core/$h/out" \
+      "$p/.fingerprint/md-5-$h" "$p/.fingerprint/rc-proto-$h" "$p/.fingerprint/corp-secret-$h"
     touch "$p/build/serde/$h/out/libserde-$h.rlib" "$p/build/room-core/$h/out/libroom_core-$h.rlib"
     touch "$p/deps/libserde-$h.rlib" "$p/deps/serde-$h.d" "$p/deps/libroom_core-$h.rlib" "$p/deps/room_core-$h.d" "$p/deps/libapp-$h.rlib" "$p/deps/app-$h" "$p/app" "$p/app.d"
+    touch "$p/.fingerprint/md-5-$h/lib-md5" "$p/.fingerprint/md-5-$h/lib-md5.json" "$p/deps/libmd5-$h.rlib" "$p/deps/md5-$h.d" \
+      "$p/.fingerprint/rc-proto-$h/lib-rcp" "$p/deps/librcp-$h.rlib" "$p/deps/librcp-$h.rmeta" "$p/deps/rcp-$h.d" \
+      "$p/deps/libcorp_secret-$h.rlib" "$p/deps/corp_secret-$h.d"
   done
-  touch target/lcov.info target/CACHEDIR.TAG target/llvm-cov-target/a.profraw
+  touch target/lcov.info target/CACHEDIR.TAG target/llvm-cov-target/a.profraw target/llvm-cov-target/demo.profdata
   mkdir -p target/doc/app cargo/git/checkouts/private-1 cargo/git/db/private-1
 }
 strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
@@ -101,11 +109,14 @@ strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
   h=0123456789abcdef
   for p in target/debug target/llvm-cov-target/debug target/wasm32v1-none/release; do
     [[ -f $p/deps/libserde-$h.rlib && -f $p/deps/serde-$h.d && -d $p/.fingerprint/serde-$h && -f $p/build/serde/$h/out/libserde-$h.rlib ]] || die "the stripper dropped a crates.io crate in $p"
-    for f in "deps/libroom_core-$h.rlib" "deps/room_core-$h.d" "build/room-core-$h" ".fingerprint/room-core-$h" build/room-core "deps/libapp-$h.rlib" "deps/app-$h" app app.d incremental; do
+    [[ -f $p/deps/libmd5-$h.rlib && -f $p/deps/md5-$h.d && -f $p/.fingerprint/md-5-$h/lib-md5 ]] || die "the stripper dropped a crates.io crate whose library is renamed in $p"
+    # rc-proto's files name no checkout here (as with trim-paths), so only the stripper can remove them.
+    for f in "deps/libroom_core-$h.rlib" "deps/room_core-$h.d" "build/room-core-$h" ".fingerprint/room-core-$h" build/room-core "deps/libapp-$h.rlib" "deps/app-$h" app app.d incremental \
+      "deps/librcp-$h.rlib" "deps/librcp-$h.rmeta" "deps/rcp-$h.d" ".fingerprint/rc-proto-$h" "deps/libcorp_secret-$h.rlib" "deps/corp_secret-$h.d" ".fingerprint/corp-secret-$h"; do
       [[ ! -e $p/$f ]] || die "the stripper left $p/$f"
     done
   done
-  [[ ! -e target/lcov.info && ! -e target/llvm-cov-target/a.profraw && ! -e target/doc && ! -e cargo/git && -f target/CACHEDIR.TAG ]] \
+  [[ ! -e target/lcov.info && ! -e target/llvm-cov-target/a.profraw && ! -e target/llvm-cov-target/demo.profdata && ! -e target/doc && ! -e cargo/git && -f target/CACHEDIR.TAG ]] \
     || die "the stripper left reports, docs or CARGO_HOME/git"
   strip_fixture "$sf/w"
   echo "/home/runner/.cargo/git/checkouts/private-1/a/src/lib.rs" > target/debug/deps/serde-0123456789abcdef.d
