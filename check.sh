@@ -105,6 +105,12 @@ strip_fixture() { # a target dir with crates.io crates (serde; md-5, whose libra
       "$p/.fingerprint/rc-proto-$h/lib-rcp" "$p/deps/librcp-$h.rlib" "$p/deps/librcp-$h.rmeta" "$p/deps/rcp-$h.d" \
       "$p/deps/libcorp_secret-$h.rlib" "$p/deps/corp_secret-$h.d"
   done
+  # The newer build-dir layout: no .fingerprint/, each package in build/<pkg>/<hash>/; a build
+  # script's output names no checkout, so only the stripper can remove it.
+  p=target/new/debug
+  mkdir -p "$p/build/serde/$h/out" "$p/build/serde/$h/fingerprint" "$p/build/room-core/$h/out" "$p/deps" target/nextest/ci target/tmp
+  touch "$p/build/serde/$h/out/libserde-$h.rlib" "$p/deps/libserde-$h.rlib" "$p/deps/libroom_core-$h.rlib" target/nextest/ci/junit.xml target/tmp/x
+  echo "private generated code" > "$p/build/room-core/$h/out/gen.rs"
   touch target/lcov.info target/CACHEDIR.TAG target/llvm-cov-target/a.profraw target/llvm-cov-target/demo.profdata
   mkdir -p target/doc/app cargo/git/checkouts/private-1 cargo/git/db/private-1
 }
@@ -124,9 +130,21 @@ strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
   done
   [[ ! -e target/lcov.info && ! -e target/llvm-cov-target/a.profraw && ! -e target/llvm-cov-target/demo.profdata && ! -e target/doc && ! -e cargo/git && -f target/CACHEDIR.TAG ]] \
     || die "the stripper left reports, docs or CARGO_HOME/git"
+  [[ -f target/new/debug/build/serde/$h/out/libserde-$h.rlib && -f target/new/debug/deps/libserde-$h.rlib ]] || die "the stripper dropped a crates.io crate in the newer layout"
+  [[ ! -e target/new/debug/build/room-core && ! -e target/new/debug/deps/libroom_core-$h.rlib ]] || die "the stripper left a git crate in the newer layout"
+  [[ ! -e target/nextest && ! -e target/tmp ]] || die "the stripper left a directory that is not a profile"
   strip_fixture "$sf/w"
   echo "/home/runner/.cargo/git/checkouts/private-1/a/src/lib.rs" > target/debug/deps/serde-0123456789abcdef.d
   CARGO_HOME=$PWD/cargo rejects "still name a git checkout" "$strip" target
+  # Many leaks: a grep piped into head can die of SIGPIPE and look clean.
+  strip_fixture "$sf/w"
+  for i in $(seq 1 400); do echo "/home/runner/.cargo/git/checkouts/private-1/a/src/$i.rs" > "target/debug/deps/serde-$(printf '%016x' "$i").d"; done
+  CARGO_HOME=$PWD/cargo rejects "still name a git checkout" "$strip" target
+  # An unreadable file: grep exits 2, which must not pass as clean.
+  strip_fixture "$sf/w"
+  touch target/debug/deps/libserde-0123456789abcdef.rmeta && chmod 000 target/debug/deps/libserde-0123456789abcdef.rmeta
+  CARGO_HOME=$PWD/cargo rejects "could not be read" "$strip" target
+  chmod 644 target/debug/deps/libserde-0123456789abcdef.rmeta
   rm Cargo.lock
   CARGO_HOME=$PWD/cargo rejects "Cargo.lock not found" "$strip" target
 )

@@ -5,7 +5,8 @@
 - Rust jobs cache crates.io crates only, through `runs-on/cache`. It behaves like actions/cache and stores in the runner's S3 bucket (`RUNS_ON_S3_BUCKET_CACHE`) when one is set.
   - Before each save from main, `.config/scripts/cache-strip-private.sh` keeps only crates.io crates (a keep-list, so a renamed `[lib]` of a git dependency is removed too) and removes profile outputs, coverage data and `~/.cargo/git`.
   - Cache keys include the rustc version and `Cargo.toml`, so a new stable release or an MSRV bump saves a fresh cache.
-  - If any file still names a git checkout, it fails the job, so nothing is saved.
+  - It handles both cargo build-dir layouts (the newer `build/<pkg>/<hash>/` one has no `.fingerprint/`) and removes anything in `target/` that is not a profile.
+  - If any file still names a git checkout, or a file cannot be read, it fails the job, so nothing is saved.
   - A public repo with a private git dependency now gets a cache too; until now it saved none.
 - Coverage also runs on main, against `HEAD` (no changed lines), so its instrumented build is cached for pull requests.
 - CI builds use `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-only`. Panics and backtraces keep file and line, and the build and cache get smaller.

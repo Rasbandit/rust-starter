@@ -30,16 +30,32 @@ keep=$(sed -n 's/^keep //p' <<<"$pkgs" | alternation)
 drop=$(sed -n 's/^drop //p' <<<"$pkgs" | alternation)
 hash='-[0-9a-f]{16}'
 
+prune_others() { # DIR: remove what under DIR is neither a profile nor an ancestor of one
+  local e
+  for e in "$1"/* "$1"/.[!.]*; do
+    [[ -e $e || -L $e ]] || continue
+    if grep -qxF -- "$e" <<<"$profiles"; then continue; fi
+    if grep -qxF -- "$e" <<<"$ancestors"; then prune_others "$e"; continue; fi
+    if [[ $1 == "$dir" ]]; then case ${e##*/} in CACHEDIR.TAG | .rustc_info.json) continue ;; esac; fi
+    rm -rf -- "$e"
+  done
+}
+
 for dir in "$@"; do
   [[ -d $dir ]] || continue
-  # A profile directory is one that holds .fingerprint (target/debug, target/<triple>/release, ...).
-  while IFS= read -r fp; do
-    profile=${fp%/.fingerprint}
+  # A profile directory (target/debug, target/<triple>/release, target/llvm-cov-target/debug, ...)
+  # holds deps/, build/ or .fingerprint/. The newer build-dir layout has no .fingerprint/: each
+  # package is build/<pkg>/<hash>/ with its own fingerprint/ and out/.
+  profiles=$(find "$dir" -type d \( -name deps -o -name build -o -name .fingerprint \) -prune -printf '%h\n' | sort -u)
+  while IFS= read -r profile; do
+    [[ -n $profile ]] || continue
     find "$profile" -mindepth 1 -maxdepth 1 ! -name deps ! -name build ! -name .fingerprint -exec rm -rf -- {} +
-    # A crates.io crate's renamed library (md-5 builds libmd5): .fingerprint/<pkg>-<hash>/lib-<name>.
+    # A crates.io crate's renamed library (md-5 builds libmd5): .fingerprint/<pkg>-<hash>/lib-<name>,
+    # or build/<pkg>/<hash>/fingerprint/lib-<name> in the newer layout.
     libs=
     if [[ -n $keep ]]; then
-      libs=$(find "$fp" -mindepth 2 -maxdepth 2 -regextype posix-extended -regex ".*/($keep)$hash/lib-[A-Za-z0-9_]+" -printf '%f\n' \
+      libs=$(find "$profile" -mindepth 3 -maxdepth 4 -regextype posix-extended \
+        -regex ".*/(\.fingerprint/($keep)$hash|build/($keep)/[0-9a-f]{16}/fingerprint)/lib-[A-Za-z0-9_]+" -printf '%f\n' \
         | sed 's/^lib-//' | sort -u | paste -sd '|' -)
     fi
     allowed=$keep${libs:+|$libs}
@@ -57,17 +73,24 @@ for dir in "$@"; do
           -regex ".*/($drop)($hash(\..*)?)?" -exec rm -rf -- {} +
       fi
     done
-  done < <(find "$dir" -type d -name .fingerprint)
-  # Outside profile directories: nextest's, llvm-cov's and our own reports.
-  find "$dir" -mindepth 1 -maxdepth 1 -type f ! -name CACHEDIR.TAG ! -name .rustc_info.json -delete
+  done <<<"$profiles"
+  # Everything that is neither a profile nor on the way to one (nextest's and llvm-cov's reports,
+  # docs, packages, our own files) goes, except cargo's two markers at the top.
+  ancestors=$(while IFS= read -r p; do
+    p=${p%/*}
+    while [[ -n $p && $p != "$dir" && $p == "$dir"/* ]]; do echo "$p"; p=${p%/*}; done
+  done <<<"$profiles" | sort -u)
+  prune_others "$dir"
   find "$dir" -type f \( -name '*.profraw' -o -name '*.profdata' \) -delete
-  rm -rf -- "$dir/doc" "$dir/nextest" "$dir/package"
 done
 rm -rf -- "$cargo_home/git"
 
-if leaks=$(grep -rlF -- /git/checkouts/ "$@" 2>/dev/null | head -n 5) && [[ -n $leaks ]]; then
-  echo "::error::cache-strip-private: files still name a git checkout; not saving:" >&2
-  echo "$leaks" >&2
+# grep -q stops at the first match; 1 is clean, and any other status (an unreadable file) fails.
+status=0
+grep -rqF -- /git/checkouts/ "$@" || status=$?
+if ((status != 1)); then
+  echo "::error::cache-strip-private: files still name a git checkout, or a file could not be read; not saving:" >&2
+  grep -rlF -- /git/checkouts/ "$@" 2>&1 | head -n 5 >&2 || true
   exit 1
 fi
 echo "cache-strip-private: kept $(du -sh "$@" 2>/dev/null | awk '{print $1}' | paste -sd ' ' -)"
