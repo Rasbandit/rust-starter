@@ -14,7 +14,8 @@ lock=${CARGO_LOCK:-Cargo.lock}
 [[ -f $lock ]] || { echo "cache-strip-private: $lock not found" >&2; exit 1; }
 
 # Packages that are not from a registry: no `source` line (workspace, path) or a git+ source.
-# Crate files use the name with '-' turned into '_'; .fingerprint and build/ keep the '-'.
+# Crate files use the name with '-' turned into '_'; .fingerprint and build/ keep the '-'. Both
+# layouts: <name>-<hash>[.ext] entries, and the newer build/<name>/<hash>/ directories.
 names=$(awk '
   /^\[\[package\]\]/ { if (n != "" && src !~ /^"registry\+/) print n; n = ""; src = "" }
   /^name = / { n = $3; gsub(/"/, "", n) }
@@ -30,7 +31,7 @@ for dir in "$@"; do
     find "$profile" -mindepth 1 -maxdepth 1 ! -name deps ! -name build ! -name .fingerprint -exec rm -rf -- {} +
     if [[ -n $names ]]; then
       find "$profile/deps" "$profile/build" "$profile/.fingerprint" -mindepth 1 -maxdepth 1 \
-        -regextype posix-extended -regex ".*/(lib)?($names)-[0-9a-f]{16}(\..*)?" -exec rm -rf -- {} + 2>/dev/null || true
+        -regextype posix-extended -regex ".*/(lib)?($names)(-[0-9a-f]{16}(\..*)?)?" -exec rm -rf -- {} + 2>/dev/null || true
     fi
   done < <(find "$dir" -type d -name .fingerprint)
   # Outside profile directories: nextest's, llvm-cov's and our own reports.

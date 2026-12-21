@@ -87,7 +87,8 @@ strip_fixture() { # a target dir with a crates.io crate (serde), a git one (room
   printf '[[package]]\nname = "room-core"\nversion = "0.1.0"\nsource = "git+https://github.com/Org/private?rev=a#a"\n\n[[package]]\nname = "serde"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n\n[[package]]\nname = "app"\nversion = "0.1.0"\n' > Cargo.lock
   local p h=0123456789abcdef
   for p in target/debug target/llvm-cov-target/debug target/wasm32v1-none/release; do
-    mkdir -p "$p/deps" "$p/build/room-core-$h/out" "$p/.fingerprint/serde-$h" "$p/.fingerprint/room-core-$h" "$p/incremental/x"
+    mkdir -p "$p/deps" "$p/build/room-core-$h/out" "$p/.fingerprint/serde-$h" "$p/.fingerprint/room-core-$h" "$p/incremental/x" "$p/build/serde/$h/out" "$p/build/room-core/$h/out"
+    touch "$p/build/serde/$h/out/libserde-$h.rlib" "$p/build/room-core/$h/out/libroom_core-$h.rlib"
     touch "$p/deps/libserde-$h.rlib" "$p/deps/serde-$h.d" "$p/deps/libroom_core-$h.rlib" "$p/deps/room_core-$h.d" "$p/deps/libapp-$h.rlib" "$p/deps/app-$h" "$p/app" "$p/app.d"
   done
   touch target/lcov.info target/CACHEDIR.TAG target/llvm-cov-target/a.profraw
@@ -99,8 +100,8 @@ strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
   CARGO_HOME=$PWD/cargo "$strip" target >"$log" 2>&1 || { cat "$log"; die "the stripper failed on a clean tree"; }
   h=0123456789abcdef
   for p in target/debug target/llvm-cov-target/debug target/wasm32v1-none/release; do
-    [[ -f $p/deps/libserde-$h.rlib && -f $p/deps/serde-$h.d && -d $p/.fingerprint/serde-$h ]] || die "the stripper dropped a crates.io crate in $p"
-    for f in "deps/libroom_core-$h.rlib" "deps/room_core-$h.d" "build/room-core-$h" ".fingerprint/room-core-$h" "deps/libapp-$h.rlib" "deps/app-$h" app app.d incremental; do
+    [[ -f $p/deps/libserde-$h.rlib && -f $p/deps/serde-$h.d && -d $p/.fingerprint/serde-$h && -f $p/build/serde/$h/out/libserde-$h.rlib ]] || die "the stripper dropped a crates.io crate in $p"
+    for f in "deps/libroom_core-$h.rlib" "deps/room_core-$h.d" "build/room-core-$h" ".fingerprint/room-core-$h" build/room-core "deps/libapp-$h.rlib" "deps/app-$h" app app.d incremental; do
       [[ ! -e $p/$f ]] || die "the stripper left $p/$f"
     done
   done
