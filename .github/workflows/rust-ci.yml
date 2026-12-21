@@ -56,7 +56,7 @@ jobs:
   # A docs-only pull request skips the Rust build: msrv and coverage are skipped (skipped jobs
   # count as passed for required checks) and check runs only wiring and typos.
   scope:
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 5
     outputs:
       rust: ${{ steps.scope.outputs.rust }}
@@ -75,7 +75,7 @@ jobs:
   # typos); the Rust build and the rest of `just check` run only when Rust may have changed.
   check:
     needs: scope
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 30
     env:
       RUST: ${{ needs.scope.outputs.rust }}
@@ -165,7 +165,7 @@ jobs:
   msrv:
     needs: scope
     if: needs.scope.outputs.rust == 'true' && !contains(format(',{0},', inputs.skip-gates), ',msrv,')
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -203,7 +203,7 @@ jobs:
     if: >-
       needs.scope.outputs.rust == 'true'
       && !contains(format(',{0},', inputs.skip-gates), ',cover,')
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -243,7 +243,7 @@ jobs:
       - *cache-save
   commits:
     if: github.event_name == 'pull_request'
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -254,7 +254,7 @@ jobs:
           SCRIPT: ${{ inputs.self-test && 'template/' || '' }}.config/scripts/commit-msg.sh
         run: '"$SCRIPT" --range "$BASE" "$HEAD"'
   secrets:
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -266,7 +266,7 @@ jobs:
   # under compose (secret file, non-root user) and scanned. Nothing is pushed.
   docker:
     if: inputs.docker || inputs.self-test
-    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on || '"ubuntu-latest"') }}
     timeout-minutes: 30
     env:
       IMAGE: ci-image

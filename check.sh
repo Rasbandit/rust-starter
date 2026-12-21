@@ -135,7 +135,8 @@ echo "ok: rust-ci.yml saves from main only, after the stripper; the stripper kee
 
 echo "== workflows: one runner setting, never our own runners for forks"
 for job in $(yq '.jobs | keys | .[]' "$ci"); do
-  [[ $(yq ".jobs.$job.runs-on" "$ci") == "\${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON(inputs.runs-on || '\"ubuntu-latest\"') }}" ]] \
+  # Not head.repo.fork: head.repo is null once the fork is deleted, and null would pick our runners.
+  [[ $(yq ".jobs.$job.runs-on" "$ci") == "\${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on || '\"ubuntu-latest\"') }}" ]] \
     || die "rust-ci.yml job $job does not take its runner from the runs-on input with the fork guard"
 done
 echo "ok: every rust-ci.yml job runs on inputs.runs-on, forks on ubuntu-latest"
