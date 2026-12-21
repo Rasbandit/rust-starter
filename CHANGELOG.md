@@ -1,6 +1,18 @@
 # Changelog
 
 ## Unreleased
+### Faster CI
+- Rust jobs cache crates.io crates only, through `runs-on/cache`. It behaves like actions/cache and stores in the runner's S3 bucket (`RUNS_ON_S3_BUCKET_CACHE`) when one is set.
+  - Before each save from main, `.config/scripts/cache-strip-private.sh` removes git dependencies, workspace crates, profile outputs and `~/.cargo/git`.
+  - If any file still names a git checkout, it fails the job, so nothing is saved.
+  - A public repo with a private git dependency now gets a cache too; until now it saved none.
+- Coverage also runs on main, against `HEAD` (no changed lines), so its instrumented build is cached for pull requests.
+- CI builds use `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-only`. Panics and backtraces keep file and line, and the build and cache get smaller.
+- New `runs-on` input (runner labels as JSON). `rust-starter.yml` passes the repository variable `RUNNER_LABELS`. Pull requests from forks always run on `ubuntu-latest`.
+- **Upgrade:**
+  - `copier update` adds `.config/scripts/cache-strip-private.sh` and the `runs-on` line, and deletes no project file.
+  - The old `v0-rust-starter*` rust-cache entries are no longer read. They expire after a week unused.
+  - Your own workflows that use `Swatinem/rust-cache` with a private git dependency on a public repo still save `~/.cargo/git`. Switch them to restore, then strip, then save, as `rust-ci.yml` does.
 - `just varlock-run FILTER CMD`: the Varlock version check and run command, for project recipes; `just run` uses it.
 ### Required checks, optional nightly, review follow-ups
 - `.config/scripts/require-checks.sh OWNER/REPO`: a ruleset that requires every `rust-starter.yml` job on a new repo (`--dry-run` prints it). It refuses a repo older than a week or one with a ruleset or branch protection.

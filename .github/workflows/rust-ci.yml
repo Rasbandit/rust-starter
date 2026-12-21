@@ -112,10 +112,11 @@ jobs:
       - if: inputs.self-test
         run: uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo . demo && git -C demo init -q && git -C demo add -A
       # Fork pull requests can restore the default branch's caches, so the cache holds
-      # crates.io crates only: the save at the end strips everything else first.
+      # crates.io crates only: the save at the end strips everything else first. runs-on/cache is
+      # actions/cache that stores in the runner's S3 bucket when RUNS_ON_S3_BUCKET_CACHE is set.
       - id: cache
         if: env.RUST == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
         with:
           path: |
             ~/.cargo/registry/index
@@ -140,12 +141,12 @@ jobs:
       # Main only (pull requests cannot write the default branch's cache), and only a new key. The
       # stripper fails the job, so nothing is saved, if any trace of a git dependency is left.
       - &cache-strip
-        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.head_ref == 'perf/ci-speed')
+        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         run: .config/scripts/cache-strip-private.sh target
         working-directory: ${{ env.DIR }}
       - &cache-save
-        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.head_ref == 'perf/ci-speed')
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
         with:
           path: |
             ~/.cargo/registry/index
@@ -166,9 +167,10 @@ jobs:
       - if: inputs.self-test
         run: uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo . demo
       # Fork pull requests can restore the default branch's caches, so the cache holds
-      # crates.io crates only: the save at the end strips everything else first.
+      # crates.io crates only: the save at the end strips everything else first. runs-on/cache is
+      # actions/cache that stores in the runner's S3 bucket when RUNS_ON_S3_BUCKET_CACHE is set.
       - id: cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
         with:
           path: |
             ~/.cargo/registry/index
@@ -204,9 +206,10 @@ jobs:
           cd demo && git init -q -b main && git add -A && git -c user.name=ci -c user.email=ci@example.com commit -qm init
           git update-ref refs/remotes/origin/main HEAD
       # Fork pull requests can restore the default branch's caches, so the cache holds
-      # crates.io crates only: the save at the end strips everything else first.
+      # crates.io crates only: the save at the end strips everything else first. runs-on/cache is
+      # actions/cache that stores in the runner's S3 bucket when RUNS_ON_S3_BUCKET_CACHE is set.
       - id: cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
         with:
           path: |
             ~/.cargo/registry/index
