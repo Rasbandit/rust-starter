@@ -51,8 +51,6 @@ ci="$here/.github/workflows/rust-ci.yml"
 step=$(yq 'explode(.) | .jobs.check.steps[] | select(.env.KEY) | .run' "$ci")
 for job in check msrv coverage; do
   [[ $(yq "explode(.) | .jobs.$job.steps[] | select(.env.KEY) | .run" "$ci") == "$step" ]] || die "$job lacks the private git step"
-  grep -q 'private_git_url' < <(yq "explode(.) | .jobs.$job.steps[] | select(.uses | test(\"rust-cache\")) | .with.save-if" "$ci") \
-    || die "$job saves its rust cache on a public repo with a private dependency: fork pull requests can restore it"
 done
 pg=$(mktemp -d) pgkey=$(mktemp -d)
 ssh-keygen -q -t ed25519 -N '' -C '' -f "$pgkey/id"
@@ -67,6 +65,62 @@ pgenv() { sed -n "s/^$1=//p" "$pg/env"; }
 grep -rqF "$(sed -n 2p "$pgkey/id")" "$log" "$pg" && die "the key reached the step's output or a file"
 rm -rf "$pg" "$pgkey"
 echo "ok: the private git step fails without a key or with a non-GitHub URL, rewrites one URL, keeps the key in the agent"
+echo "== workflows: the Rust cache holds crates.io crates only, saved from main after the stripper"
+# rust-cache saves ~/.cargo/git (a private dependency's clone) with no hook to strip it first.
+grep -q 'Swatinem/rust-cache' "$ci" && die "rust-ci.yml uses rust-cache, which saves ~/.cargo/git"
+saves=0
+for job in $(yq '.jobs | keys | .[]' "$ci"); do
+  for i in $(yq "explode(.) | .jobs.$job.steps | to_entries | map(select(.value.uses // \"\" | test(\"cache/save\"))) | .[].key" "$ci"); do
+    saves=$((saves + 1))
+    prev=$(yq "explode(.) | .jobs.$job.steps[$((i - 1))]" "$ci")
+    grep -q 'run: .config/scripts/cache-strip-private.sh target' <<<"$prev" || die "$job saves its cache without the stripper just before"
+    [[ $(yq '.if' <<<"$prev") == $(yq "explode(.) | .jobs.$job.steps[$i].if" "$ci") ]] || die "$job: the stripper and the save run under different conditions"
+    yq "explode(.) | .jobs.$job.steps[$i].if" "$ci" | grep -qF "github.ref == 'refs/heads/main'" || die "$job saves its cache outside main"
+  done
+done
+[[ $saves == 3 ]] || die "check, msrv and coverage should each save a cache, found $saves saves"
+yq '.jobs.coverage.if' "$ci" | grep -q pull_request && die "coverage must also run on main, or its cache is never saved"
+[[ $(yq '.env.CARGO_INCREMENTAL' "$ci") == 0 && $(yq '.env.CARGO_PROFILE_DEV_DEBUG' "$ci") == line-tables-only ]] \
+  || die "rust-ci.yml must build without incremental state and with line tables only"
+strip_fixture() { # a target dir with a crates.io crate (serde), a git one (room-core) and a workspace one (app)
+  rm -rf "$1" && mkdir -p "$1" && cd "$1"
+  printf '[[package]]\nname = "room-core"\nversion = "0.1.0"\nsource = "git+https://github.com/Org/private?rev=a#a"\n\n[[package]]\nname = "serde"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n\n[[package]]\nname = "app"\nversion = "0.1.0"\n' > Cargo.lock
+  local p h=0123456789abcdef
+  for p in target/debug target/llvm-cov-target/debug target/wasm32v1-none/release; do
+    mkdir -p "$p/deps" "$p/build/room-core-$h/out" "$p/.fingerprint/serde-$h" "$p/.fingerprint/room-core-$h" "$p/incremental/x"
+    touch "$p/deps/libserde-$h.rlib" "$p/deps/serde-$h.d" "$p/deps/libroom_core-$h.rlib" "$p/deps/room_core-$h.d" "$p/deps/libapp-$h.rlib" "$p/deps/app-$h" "$p/app" "$p/app.d"
+  done
+  touch target/lcov.info target/CACHEDIR.TAG target/llvm-cov-target/a.profraw
+  mkdir -p target/doc/app cargo/git/checkouts/private-1 cargo/git/db/private-1
+}
+strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
+(
+  strip_fixture "$sf/w"
+  CARGO_HOME=$PWD/cargo "$strip" target >"$log" 2>&1 || { cat "$log"; die "the stripper failed on a clean tree"; }
+  h=0123456789abcdef
+  for p in target/debug target/llvm-cov-target/debug target/wasm32v1-none/release; do
+    [[ -f $p/deps/libserde-$h.rlib && -f $p/deps/serde-$h.d && -d $p/.fingerprint/serde-$h ]] || die "the stripper dropped a crates.io crate in $p"
+    for f in "deps/libroom_core-$h.rlib" "deps/room_core-$h.d" "build/room-core-$h" ".fingerprint/room-core-$h" "deps/libapp-$h.rlib" "deps/app-$h" app app.d incremental; do
+      [[ ! -e $p/$f ]] || die "the stripper left $p/$f"
+    done
+  done
+  [[ ! -e target/lcov.info && ! -e target/llvm-cov-target/a.profraw && ! -e target/doc && ! -e cargo/git && -f target/CACHEDIR.TAG ]] \
+    || die "the stripper left reports, docs or CARGO_HOME/git"
+  strip_fixture "$sf/w"
+  echo "/home/runner/.cargo/git/checkouts/private-1/a/src/lib.rs" > target/debug/deps/serde-0123456789abcdef.d
+  CARGO_HOME=$PWD/cargo rejects "still name a git checkout" "$strip" target
+  rm Cargo.lock
+  CARGO_HOME=$PWD/cargo rejects "Cargo.lock not found" "$strip" target
+)
+rm -rf "$sf"
+echo "ok: rust-ci.yml saves from main only, after the stripper; the stripper keeps crates.io crates and drops git and workspace ones"
+
+echo "== workflows: one runner setting, never our own runners for forks"
+for job in $(yq '.jobs | keys | .[]' "$ci"); do
+  [[ $(yq ".jobs.$job.runs-on" "$ci") == "\${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON(inputs.runs-on || '\"ubuntu-latest\"') }}" ]] \
+    || die "rust-ci.yml job $job does not take its runner from the runs-on input with the fork guard"
+done
+echo "ok: every rust-ci.yml job runs on inputs.runs-on, forks on ubuntu-latest"
 min=$(sed -n 's/^_min_copier_version: "\(.*\)"/\1/p' "$here/copier.yml")
 uvx "copier@$min" copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$here" "$out.old"
 unpinned "$out.old"/.github/workflows/rust-starter*.yml && die "copier $min does not pin the shared workflow"
@@ -81,6 +135,8 @@ echo "ok: settings deny bypasses and .env.local reads; the CI concurrency group 
 actionlint .github/workflows/rust-starter*.yml
 grep -qF "skip-gates: \${{ vars.RUST_STARTER_SKIP_GATES }}" .github/workflows/rust-starter.yml \
   || die "the project workflow does not pass skip-gates from its repository variable"
+grep -qF "runs-on: \${{ vars.RUNNER_LABELS }}" .github/workflows/rust-starter.yml \
+  || die "the project workflow does not pass runs-on from the RUNNER_LABELS repository variable"
 echo "ok: the rendered workflows lint clean and pass skip-gates"
 
 echo "== required checks only on a new repo"
