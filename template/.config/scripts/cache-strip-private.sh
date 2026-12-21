@@ -9,6 +9,11 @@
 # Then it fails if any file still names a git checkout, so the caller saves nothing.
 # Usage: cache-strip-private.sh [TARGET_DIR...]  (default: target). CARGO_LOCK defaults to Cargo.lock.
 set -euo pipefail
+# By hand on a laptop, the default would delete the developer's ~/.cargo/git (private checkouts).
+if [[ -z ${CARGO_HOME:-} && ${CI:-} != true ]]; then
+  echo "cache-strip-private: outside CI, set CARGO_HOME to the cargo home to strip (it deletes its git/)" >&2
+  exit 1
+fi
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
 lock=${CARGO_LOCK:-Cargo.lock}
 (($#)) || set -- target

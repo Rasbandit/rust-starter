@@ -152,6 +152,12 @@ strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
   touch target/debug/deps/libserde-0123456789abcdef.rmeta && chmod 000 target/debug/deps/libserde-0123456789abcdef.rmeta
   CARGO_HOME=$PWD/cargo rejects "could not be read" "$strip" target
   chmod 644 target/debug/deps/libserde-0123456789abcdef.rmeta
+  # Run by hand on a laptop it would delete the developer's ~/.cargo/git (private checkouts that
+  # need network and keys to fetch again), so outside CI it wants CARGO_HOME named.
+  strip_fixture "$sf/w"
+  mkdir -p home/.cargo/git/checkouts/private-1
+  (unset CI CARGO_HOME && export HOME=$PWD/home && rejects "outside CI" "$strip" target) || exit 1
+  [[ -d home/.cargo/git/checkouts/private-1 ]] || die "the stripper run outside CI deleted ~/.cargo/git"
   rm Cargo.lock
   CARGO_HOME=$PWD/cargo rejects "Cargo.lock not found" "$strip" target
 )
