@@ -79,6 +79,12 @@ for job in $(yq '.jobs | keys | .[]' "$ci"); do
   done
 done
 [[ $saves == 3 ]] || die "check, msrv and coverage should each save a cache, found $saves saves"
+# rust-toolchain.toml says stable: without the rustc version a new release hits the old key, rebuilds
+# everything and never saves. Cargo.toml holds rust-version, msrv's toolchain.
+for job in check msrv coverage; do
+  key=$(yq "explode(.) | .jobs.$job.steps[] | select(.uses // \"\" | test(\"cache/restore\")) | .with.key" "$ci")
+  [[ $key == *steps.rustc.outputs.version* && $key == *Cargo.toml* && $key == *Cargo.lock* ]] || die "$job's cache key lacks the rustc version, Cargo.toml or Cargo.lock: $key"
+done
 grep -q pull_request <<<"$(yq '.jobs.coverage.if' "$ci")" && die "coverage must also run on main, or its cache is never saved"
 [[ $(yq '.env.CARGO_INCREMENTAL' "$ci") == 0 && $(yq '.env.CARGO_PROFILE_DEV_DEBUG' "$ci") == line-tables-only ]] \
   || die "rust-ci.yml must build without incremental state and with line tables only"
