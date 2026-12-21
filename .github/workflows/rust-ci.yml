@@ -140,11 +140,11 @@ jobs:
       # Main only (pull requests cannot write the default branch's cache), and only a new key. The
       # stripper fails the job, so nothing is saved, if any trace of a git dependency is left.
       - &cache-strip
-        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.head_ref == 'perf/ci-speed')
         run: .config/scripts/cache-strip-private.sh target
         working-directory: ${{ env.DIR }}
       - &cache-save
-        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || github.head_ref == 'perf/ci-speed')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
