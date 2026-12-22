@@ -89,7 +89,7 @@ for job in check test msrv; do
   [[ $key == *steps.rustc.outputs.version* && $key == *Cargo.toml* && $key == *Cargo.lock* ]] || die "$job's cache key lacks the rustc version, Cargo.toml or Cargo.lock: $key"
   # A repo made public must not restore the caches it saved while private.
   while read -r k; do [[ $k == *repository.private* ]] || die "$job's cache key does not name the repo's visibility: $k"; done \
-    < <(echo "$key"; yq "explode(.) | .jobs.$job.steps[] | select(.uses // \"\" | test(\"cache/restore\")) | .with.restore-keys" "$ci")
+    < <(echo "$key"; yq "explode(.) | .jobs.$job.steps[] | select(.uses // \"\" | test(\"cache/restore\")) | .with[\"restore-keys\"]" "$ci" | grep .)
   [[ $(yq "explode(.) | .jobs.$job.steps[] | select(.uses // \"\" | test(\"cache/restore\")) | .if" "$ci") == *"runner.environment != 'self-hosted'"* ]] \
     || die "$job restores GitHub's cache on your own machine, which keeps its own"
 done
