@@ -13,6 +13,11 @@ permissions:
 jobs:
   rust:
     uses: {{ starter_repo }}/.github/workflows/rust-nightly.yml@{{ _copier_conf.vcs_ref_hash }}
+    # A private git dependency: the repository variable PRIVATE_GIT_URL and the secret
+    # PRIVATE_GIT_KEY (docs/starter/ci.md). Without one, both are empty.
+    secrets:
+      private_git_key: {% raw %}${{ secrets.PRIVATE_GIT_KEY }}{% endraw %}
     with:
-      # Runner labels as JSON (repository variable RUNNER_HEAVY); unset means ubuntu-latest.
+      private_git_url: {% raw %}${{ vars.PRIVATE_GIT_URL }}{% endraw %}
+      # Runner labels as JSON (repository variable RUNNER_HEAVY, docs/starter/ci.md).
       runs-on-heavy: {% raw %}${{ vars.RUNNER_HEAVY }}{% endraw %}

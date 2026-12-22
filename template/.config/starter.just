@@ -81,12 +81,13 @@ doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps {{lint_features}} --locked
 
 # Licenses, advisories, sources, and crate boundaries (bans with wrappers).
-# A table in deny.toml replaces the same table in .config/deny.toml.
-deny:
+# A table in deny.toml replaces the same table in .config/deny.toml. `just deny advisories` runs one
+# of the checks (the daily CI job).
+deny *checks:
     mkdir -p target
     awk 'FILENAME == ARGV[1] { if (/^\[/) own[$0] = 1; next } /^\[/ { skip = ($0 in own); if (skip) print "deny: deny.toml replaces " $0 " from .config/deny.toml" > "/dev/stderr" } !skip' deny.toml .config/deny.toml > target/deny.toml
     cat deny.toml >> target/deny.toml
-    cargo deny --config target/deny.toml check
+    cargo deny --config target/deny.toml check {{checks}}
 
 # Unused dependencies. Unused code fails `lint` (dead_code, unreachable_pub).
 unused:

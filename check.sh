@@ -299,19 +299,33 @@ echo "ok: rust-ci.yml saves from main only, after the stripper; the stripper kee
 echo "== workflows: one runner setting per class (heavy, light), never our own runners for forks"
 [[ $(grep -cF 'runs-on: &heavy' "$ci") == 1 && $(grep -cF 'runs-on: &light' "$ci") == 1 && $(grep -cE 'runs-on: [^*]' "$ci") == 2 ]] \
   || die "rust-ci.yml must write each runner expression once (YAML anchors &heavy and &light), not per job"
-for job in $(yq '.jobs | keys | .[]' "$ci"); do
-  case $job in check | test | msrv | docker) class=heavy ;; *) class=light ;; esac
-  # Not head.repo.fork: head.repo is null once the fork is deleted, and null would pick our runners.
-  [[ $(yq "explode(.) | .jobs.$job.runs-on" "$ci") == "\${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-$class || '\"ubuntu-latest\"') }}" ]] \
-    || die "rust-ci.yml job $job does not take its runner from inputs.runs-on-$class with the fork guard"
+nightly="$here/.github/workflows/rust-nightly.yml" advisories="$here/.github/workflows/rust-advisories.yml"
+# One expression for every reusable job, but for the class. A job with another one is a bug: it would
+# ignore the project's runners, or run on paid machines because nobody set them.
+for f in "$ci" "$nightly" "$advisories"; do
+  for job in $(yq '.jobs | keys | .[]' "$f"); do
+    case $job in check | test | msrv | docker | fuzz | mutants) class=heavy ;; *) class=light ;; esac
+    got=$(yq "explode(.) | .jobs.$job.runs-on" "$f") where="$(basename "$f") job $job"
+    # Not head.repo.fork: head.repo is null once the fork is deleted, and null would pick our runners.
+    [[ $got == *" || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-$class || '\"ubuntu-latest\"') }}" ]] \
+      || die "$where does not take its runner from inputs.runs-on-$class with the fork guard"
+    [[ $got == "\${{ (github.event.repository.private || !github.event.repository) && inputs.runs-on-$class == '' && format(format('RUNNER_${class^^} is not set."*" {0}', '{9}'), '') || "* ]] \
+      || die "$where does not stop a private repo that has no RUNNER_${class^^}"
+  done
 done
-# Every reusable job has a class: a job with no class is a bug (it would ignore the project's runners).
-nightly="$here/.github/workflows/rust-nightly.yml"
-for job in $(yq '.jobs | keys | .[]' "$nightly"); do
-  [[ $(yq "explode(.) | .jobs.$job.runs-on" "$nightly") == "\${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-heavy || '\"ubuntu-latest\"') }}" ]] \
-    || die "rust-nightly.yml job $job does not take its runner from inputs.runs-on-heavy"
+for v in IMAGE_TAG COMPOSE_PROJECT_NAME; do
+  [[ $(yq ".jobs.docker.env.$v" "$ci") == *github.run_id*github.run_attempt* ]] || die "the docker job's $v is shared with other runs on the same machine"
 done
-echo "ok: build jobs run on inputs.runs-on-heavy, the rest on inputs.runs-on-light, forks on ubuntu-latest; nightly jobs are heavy"
+[[ $(yq '.jobs.docker.steps[] | select(.with.load) | .with | .builder + .cache-from + .cache-to' "$ci") == *steps.buildx.outputs.name*"environment != 'self-hosted'"*"environment != 'self-hosted'"* ]] \
+  || die "the docker job uses a shared builder, or GitHub's cache on your own machine"
+echo "ok: heavy and light jobs take their runner from their input, forks from GitHub; a private repo with no runner set stops before a machine starts"
+for f in "$nightly" "$advisories"; do
+  while read -r run; do
+    [[ $(yq "explode(.) | .jobs.$run.steps[] | select(.env.KEY) | .run" "$f") == "$step" ]] || die "$(basename "$f") job $run lacks rust-ci.yml's private git step"
+    [[ $(yq "explode(.) | .jobs.$run.steps[] | select(.id == \"tools\") | .run" "$f") == "$missing" ]] || die "$(basename "$f") job $run lacks rust-ci.yml's tools step"
+  done < <(yq '.jobs | keys | .[]' "$f")
+done
+echo "ok: the scheduled jobs prepare the runner as rust-ci.yml does"
 # Public and network-neutral: a project's CI profile (runners, mirrors, caches) lives in the
 # project and reaches these workflows only as inputs. No LAN address or LAN_* variable here.
 lan=$(git -C "$here" ls-files -z | grep -zv -e '\.md$' -e '^check\.sh$' | (cd "$here" && xargs -0 grep -nIE '10\.0\.20\.[0-9]|(^|[^A-Za-z0-9_])LAN_[A-Z]' --)) \
@@ -336,6 +350,8 @@ grep -qF "skip-gates: \${{ vars.RUST_STARTER_SKIP_GATES }}" .github/workflows/ru
   || die "the project workflow does not pass the runners from RUNNER_HEAVY and RUNNER_LIGHT"
 grep -qF "runs-on-heavy: \${{ vars.RUNNER_HEAVY }}" .github/workflows/rust-starter-nightly.yml \
   || die "the nightly workflow does not pass runs-on-heavy from RUNNER_HEAVY"
+grep -qF "runs-on-light: \${{ vars.RUNNER_LIGHT }}" .github/workflows/rust-starter-advisories.yml \
+  || die "the advisories workflow does not pass runs-on-light from RUNNER_LIGHT"
 echo "ok: the rendered workflows lint clean and pass skip-gates"
 
 echo "== required checks only on a new repo"
@@ -451,6 +467,14 @@ echo "== 4 errors: only binaries use anyhow"
 new_crate && sed -i 's/^config.workspace = true/config.workspace = true\nanyhow.workspace = true/' crates/extra/Cargo.toml
 cargo generate-lockfile -q --offline
 rejects "crate 'anyhow = .*' is explicitly banned" just deny; reset "$init"
+
+echo "== 4a security advisories, on their own (the daily job)"
+new_crate && sed -i 's/^config.workspace = true/smallvec = "=1.6.0"/' crates/extra/Cargo.toml && cargo generate-lockfile -q
+rejects "RUSTSEC-2021-0003" just deny advisories; reset "$init"
+sed -i 's/^allow = \["Apache-2.0".*/allow = []/' .config/deny.toml
+rejects "licenses FAILED" just deny
+just deny advisories || die "the advisories check also judges licenses"
+reset "$init"
 
 echo "== 5 crate boundaries (only app and telemetry may depend on config)"
 sed -i 's/^deny = \[/deny = [{ crate = "config", wrappers = ["app", "telemetry"], reason = "demo" },/' deny.toml
@@ -756,6 +780,7 @@ old="$out.old" && mkdir "$old"
   rejects "run 'just lints'" just lints-check
   just lints
   grep -q '^[a-z]' lints.toml && die "lints moved from the old Cargo.toml duplicate the template: $(cat lints.toml)"
+  just debt # the old sample crates predate some lints
   says 'deny: deny.toml replaces \[licenses\]' just deny || die "just deny did not say which tables deny.toml replaces"
   just check
   rejects "set rust-version" just msrv
@@ -864,7 +889,7 @@ grep -qx 'rustdoc.broken_intra_doc_links = "allow" # 1' lints.toml || { cat lint
 grep -q "WARNING clippy.fn_params_excessive_bools is tuned by 'max-fn-params-bools'" "$log" || { cat "$log"; die "no threshold warning"; }
 just lint 2>&1 | tee "$log" >/dev/null
 just doc
-rebuilt=$(grep -E '^\s*Checking ' "$log" | grep -vE 'Checking (app|config|telemetry) ' || true)
+rebuilt=$(grep -E '^\s*Checking ' "$log" | grep -vE 'Checking (app|config|invariant|telemetry) ' || true)
 [[ -z $rebuilt ]] || die "just lint rebuilt dependencies after just debt: $rebuilt"
 echo "ok: debt lists clippy, rustdoc and no-feature lints with counts, warns on threshold lints, rebuilds no dependency"
 reset "$init"

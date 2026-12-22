@@ -42,14 +42,15 @@ on:
       runs-on-heavy:
         description: >-
           Runner labels as JSON for the jobs that build Rust or images (check, test, msrv, docker),
-          e.g. '["self-hosted","heavy"]'; empty means ubuntu-latest. Pull requests whose code is not
+          e.g. '["self-hosted","heavy"]'; empty means ubuntu-latest on a public repo and
+          an error on a private one, before any machine starts. Pull requests whose code is not
           from this repo always run on ubuntu-latest, never on your own machines
         type: string
         default: ''
       runs-on-light:
         description: >-
           Runner labels as JSON for the jobs that build nothing (commits, secrets), e.g.
-          '["self-hosted","light"]'; empty means ubuntu-latest. Same fork rule
+          '["self-hosted","light"]'; empty: as above. Same fork rule
         type: string
         default: ''
 permissions:
@@ -63,13 +64,17 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
+  # `runs-on`: with no runner set, a private repo stops here. format() with a missing argument ({9})
+  # is an error that GitHub shows as the run's message, and the job never gets a machine (tried 2026-12-22;
+  # fromJSON of invalid text fails too, but hides the message). No event payload counts as private.
+  #
   # Every job starts at once: no job waits for another. Each decides in its first step whether the
   # pull request can change what it checks (scope), and takes its runner from an expression.
   #
   # check: every gate of `just check` but the tests. On a docs-only pull request only the gates that
   # read text (wiring, typos) run.
   check:
-    runs-on: &heavy ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-heavy || '"ubuntu-latest"') }}
+    runs-on: &heavy ${{ (github.event.repository.private || !github.event.repository) && inputs.runs-on-heavy == '' && format(format('RUNNER_HEAVY is not set. This repository is private, so GitHub machines cost money and no job was started. Run `just setup-repo`, or set the repository variable RUNNER_HEAVY to your runner labels as JSON, or to "ubuntu-latest" (with the quotes) to pay for minutes. {0}', '{9}'), '') || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-heavy || '"ubuntu-latest"') }}
     timeout-minutes: 30
     env:
       TOOLS: just cargo-deny typos cargo-shear
@@ -275,7 +280,7 @@ jobs:
       - *cache-save
   commits:
     if: github.event_name == 'pull_request'
-    runs-on: &light ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-light || '"ubuntu-latest"') }}
+    runs-on: &light ${{ (github.event.repository.private || !github.event.repository) && inputs.runs-on-light == '' && format(format('RUNNER_LIGHT is not set. This repository is private, so GitHub machines cost money and no job was started. Run `just setup-repo`, or set the repository variable RUNNER_LIGHT to your runner labels as JSON, or to "ubuntu-latest" (with the quotes) to pay for minutes. {0}', '{9}'), '') || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-light || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -305,8 +310,11 @@ jobs:
     runs-on: *heavy
     timeout-minutes: 30
     env:
+      # Jobs on your own machine share one docker daemon: the image and the compose project belong to
+      # this run, or one pull request would test and scan another's image.
       IMAGE: ci-image
-      IMAGE_TAG: ci
+      IMAGE_TAG: ci-${{ github.run_id }}-${{ github.run_attempt }}
+      COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - if: inputs.self-test
@@ -320,14 +328,16 @@ jobs:
         with:
           dockerfile: ${{ env.DIR }}/Dockerfile
           config: ${{ env.DIR }}/.hadolint.yaml
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - id: buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
+          builder: ${{ steps.buildx.outputs.name }} # by name: the "current" one is shared by all jobs of a user
           context: ${{ env.DIR }}
           load: true
           tags: ${{ env.IMAGE }}:${{ env.IMAGE_TAG }}
-          cache-from: type=gha,scope=rust-starter-docker
-          cache-to: type=gha,mode=max,scope=rust-starter-docker
+          cache-from: ${{ runner.environment != 'self-hosted' && 'type=gha,scope=rust-starter-docker' || '' }}
+          cache-to: ${{ runner.environment != 'self-hosted' && 'type=gha,mode=max,scope=rust-starter-docker' || '' }}
       # The sample app reads its token from the mounted secret file as uid 65532, logs, exits 0.
       - working-directory: ${{ env.DIR }}
         run: |
@@ -344,3 +354,7 @@ jobs:
           severity-cutoff: high
           only-fixed: true
           output-format: table
+      # The tag is this run's alone, so nothing else would ever remove it from your machine.
+      - if: always() && steps.buildx.outcome == 'success'
+        working-directory: ${{ env.DIR }}
+        run: docker compose down -v --remove-orphans; docker image rm -f "$IMAGE:$IMAGE_TAG"
