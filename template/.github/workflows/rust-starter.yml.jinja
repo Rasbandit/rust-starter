@@ -19,15 +19,11 @@ jobs:
       # Gates your own CI already runs, e.g. `lint,test,cover`: set the repository variable
       # RUST_STARTER_SKIP_GATES (Settings, Secrets and variables, Actions, Variables).
       skip-gates: {% raw %}${{ vars.RUST_STARTER_SKIP_GATES }}{% endraw %}
-      # Runner labels as JSON, one repository variable per class: RUNNER_LABELS_HEAVY for the jobs
-      # that build (e.g. '["self-hosted","heavy"]'), RUNNER_LABELS_LIGHT for the rest. Unset means
+      # Runner labels as JSON, one repository variable per class: RUNNER_HEAVY for the jobs
+      # that build (e.g. '["self-hosted","heavy"]'), RUNNER_LIGHT for the rest. Unset means
       # ubuntu-latest. Pull requests from forks always run on ubuntu-latest.
-      runs-on-heavy: {% raw %}${{ vars.RUNNER_LABELS_HEAVY }}{% endraw %}
-      runs-on-light: {% raw %}${{ vars.RUNNER_LABELS_LIGHT }}{% endraw %}
-      # Runners whose S3 cache key is read-only: CACHE_WRITER_ENVIRONMENT names an environment
-      # (deployment branches: main only) holding CACHE_S3_SECRET; CACHE_S3_KEY_ID is its key id.
-      cache-environment: {% raw %}${{ vars.CACHE_WRITER_ENVIRONMENT }}{% endraw %}
-      cache-s3-key-id: {% raw %}${{ vars.CACHE_S3_KEY_ID }}{% endraw %}
+      runs-on-heavy: {% raw %}${{ vars.RUNNER_HEAVY }}{% endraw %}
+      runs-on-light: {% raw %}${{ vars.RUNNER_LIGHT }}{% endraw %}
 {%- if docker and not adopt %}
       docker: true
 {%- endif %}

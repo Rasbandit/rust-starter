@@ -1,14 +1,28 @@
 # Template-owned (copier update overwrites it). lefthook.yml extends it; add your own hooks there.
+# Nothing here compiles: a commit takes well under a second and a push about two, also in a fresh
+# worktree with no target/. Clippy runs in the Claude Code Stop hook, in `just check` and in CI.
 pre-commit:
+  parallel: true
   jobs:
     - name: fmt
-      run: cargo fmt --all --check
+      glob: "*.rs"
+      run: .config/scripts/fmt-staged.sh {staged_files}
+    - name: typos
+      run: .config/scripts/typos.sh {staged_files}
     - name: gitleaks
       run: .config/scripts/gitleaks-staged.sh
 pre-push:
+  parallel: true
   jobs:
-    - name: lint changed crates
-      run: .config/scripts/lint-changed.sh --shared-all
+    - name: fmt all
+      run: cargo fmt --all --check
+    - name: typos all
+      run: .config/scripts/typos.sh
+    - name: lints
+      run: .config/scripts/lints.sh --check
+    - name: commit subjects
+      run: .config/scripts/commit-msg.sh --pushed {1}
+      use_stdin: true
 commit-msg:
   jobs:
     - run: .config/scripts/commit-msg.sh {1}

@@ -4,11 +4,6 @@ name: rust-ci
 on:
   workflow_call:
     secrets:
-      CACHE_S3_SECRET:
-        description: >-
-          Write key of the runner's S3 cache bucket. Usually an environment secret of
-          cache-environment, which the jobs see without passing it
-        required: false
       private_git_key:
         description: Read-only deploy key for private_git_url; fork pull requests get none, so their jobs fail
         required: false
@@ -18,7 +13,10 @@ on:
         type: boolean
         default: false
       docs-only:
-        description: A pull request whose changed paths all match this regex skips the Rust jobs
+        description: >-
+          A pull request whose changed paths all match this regex builds no Rust: test and msrv end
+          after their first step, check runs only the gates that read text (wiring, typos). Add
+          other trees no crate reads, e.g. `^web/`
         type: string
         default: '(\.md|^LICENSE[^/]*|^docs/.*)$'
       coverage-floor:
@@ -28,7 +26,7 @@ on:
       skip-gates:
         description: >-
           Comma-separated gates the project's own CI already runs, so they are not built twice:
-          any `just check` gate (e.g. lint,test), plus msrv and cover for those jobs
+          any `just check` gate (e.g. lint), plus test, cover (both in the test job) and msrv
         type: string
         default: ''
       private_git_url:
@@ -43,25 +41,14 @@ on:
         default: false
       runs-on-heavy:
         description: >-
-          Runner labels as JSON for the jobs that build Rust or images (check, msrv, coverage,
-          docker), e.g. '["self-hosted","heavy"]'; empty means ubuntu-latest. Pull requests whose
-          code is not from this repo always run on ubuntu-latest, never on your own machines
-        type: string
-        default: ''
-      cache-environment:
-        description: >-
-          GitHub environment (deployment branches: main only) whose secret CACHE_S3_SECRET is the
-          write key of the runner's S3 cache bucket, for runners whose own key is read-only. Used
-          only on main; empty means none (GitHub's cache, or the runner's own key)
-        type: string
-        default: ''
-      cache-s3-key-id:
-        description: Access key id that goes with CACHE_S3_SECRET (cache-environment)
+          Runner labels as JSON for the jobs that build Rust or images (check, test, msrv, docker),
+          e.g. '["self-hosted","heavy"]'; empty means ubuntu-latest. Pull requests whose code is not
+          from this repo always run on ubuntu-latest, never on your own machines
         type: string
         default: ''
       runs-on-light:
         description: >-
-          Runner labels as JSON for the jobs that build nothing (scope, commits, secrets), e.g.
+          Runner labels as JSON for the jobs that build nothing (commits, secrets), e.g.
           '["self-hosted","light"]'; empty means ubuntu-latest. Same fork rule
         type: string
         default: ''
@@ -76,41 +63,42 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
-  # A docs-only pull request skips the Rust build: msrv and coverage are skipped (skipped jobs
-  # count as passed for required checks) and check runs only wiring and typos.
-  scope:
-    runs-on: &light ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-light || '"ubuntu-latest"') }}
-    timeout-minutes: 5
-    outputs:
-      rust: ${{ steps.scope.outputs.rust }}
+  # Every job starts at once: no job waits for another. Each decides in its first step whether the
+  # pull request can change what it checks (scope), and takes its runner from an expression.
+  #
+  # check: every gate of `just check` but the tests. On a docs-only pull request only the gates that
+  # read text (wiring, typos) run.
+  check:
+    runs-on: &heavy ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-heavy || '"ubuntu-latest"') }}
+    timeout-minutes: 30
+    env:
+      TOOLS: just cargo-deny typos cargo-shear
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: { fetch-depth: 0 }
-      - id: scope
+      # Your own machine keeps target/ between runs (no cache to restore there); the rest is cleaned.
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # origin/main is the copy detector's and the coverage diff's baseline
+          clean: ${{ runner.environment != 'self-hosted' }}
+      # Fails closed: a diff error or an empty file list builds everything. --no-renames: code moved
+      # to docs/ still counts as a code change.
+      - &scope
+        id: scope
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           DOCS: ${{ inputs.docs-only }}
+          SELF_HOSTED: ${{ runner.environment == 'self-hosted' }}
         run: |
+          if [[ $SELF_HOSTED == true ]]; then git clean -ffdxq -e /target; fi
           rust=true
-          if [[ -n $BASE ]] && ! grep -qvE "$DOCS" < <(git diff --name-only "$BASE...HEAD"); then rust=false; fi
+          if [[ -n $BASE ]] && files=$(git diff --name-only --no-renames "$BASE...HEAD") && [[ -n $files ]] \
+            && ! grep -qvE "$DOCS" <<<"$files"; then rust=false; fi
           echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
-  # Always runs: a docs-only pull request still gets the gates that read Markdown (wiring,
-  # typos); the Rust build and the rest of `just check` run only when Rust may have changed.
-  check:
-    needs: scope
-    runs-on: &heavy ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-heavy || '"ubuntu-latest"') }}
-    environment: ${{ github.ref == 'refs/heads/main' && inputs.cache-environment || '' }}
-    timeout-minutes: 30
-    env:
-      RUST: ${{ needs.scope.outputs.rust }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: { fetch-depth: 0 } # origin/main is the copy detector's baseline
       # Private git dependency: the key lives in ssh-agent memory only; github.com's host key is pinned.
       # Written once here and reused below (*private-git). With no key (a fork pull request gets no
       # secrets) it fails before any cache restore, so a cached copy cannot stand in for the fetch.
       - &private-git
-        if: inputs.private_git_url != ''
+        if: steps.scope.outputs.rust == 'true' && inputs.private_git_url != ''
         env:
           KEY: ${{ secrets.private_git_key }}
           URL: ${{ inputs.private_git_url }}
@@ -131,149 +119,157 @@ jobs:
             echo "GIT_CONFIG_KEY_0=url.ssh://git@github.com/${URL#https://github.com/}.insteadOf"
             echo "GIT_CONFIG_VALUE_0=$URL"
           } >> "$GITHUB_ENV"
-      - if: inputs.self-test
+      # What the job needs and the runner does not have. On a hosted runner that is nearly all of it.
+      - &missing-tools
+        id: tools
+        run: |
+          missing=$(for t in $TOOLS; do command -v "$t" >/dev/null || echo "$t"; done | paste -sd, -)
+          echo "missing=$missing" | tee -a "$GITHUB_OUTPUT"
+      - &install-tools
+        if: steps.tools.outputs.missing != ''
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        with: { tool: "${{ steps.tools.outputs.missing }}" }
+      # The starter's own CI: a rendered project, one commit, so the coverage diff is empty (check.sh
+      # proves the floor rejects an untested change).
+      - &uv
+        if: inputs.self-test
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
-      - if: inputs.self-test
-        run: uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo . demo && git -C demo init -q && git -C demo add -A
-      # Part of the cache key: rust-toolchain.toml says stable, so without it a new Rust release
-      # would hit the old key, rebuild everything and never save (an exact hit saves nothing).
-      - &rustc
-        id: rustc
-        if: needs.scope.outputs.rust == 'true'
-        run: echo "version=$(rustc -V | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-        working-directory: ${{ env.DIR }}
-      # Fork pull requests can restore the default branch's caches, so the cache holds
-      # crates.io crates only: the save at the end strips everything else first. runs-on/cache is
-      # actions/cache that stores in the runner's S3 bucket when RUNS_ON_S3_BUCKET_CACHE is set.
-      - id: cache
-        if: env.RUST == 'true'
-        uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ${{ env.DIR }}/target
-          key: v1-rust-starter-check-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
-          restore-keys: |
-            v1-rust-starter-check-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
-            v1-rust-starter-check-${{ runner.os }}-${{ runner.arch }}-
-      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
-        with: { tool: "just,cargo-deny,typos,cargo-shear,cargo-nextest" }
-      # Before `just check`: a justfile that no longer imports the starter's recipes would run
-      # stale gates and pass.
-      - run: .config/scripts/wiring-check.sh
-        working-directory: ${{ env.DIR }}
-      - if: env.RUST != 'true'
-        run: typos
-        working-directory: ${{ env.DIR }}
-      - if: env.RUST == 'true'
-        env:
-          SKIP_GATES: ${{ inputs.skip-gates }}
-        run: just check
-        working-directory: ${{ env.DIR }}
-      # Main only (pull requests cannot write the default branch's cache), and only a new key. The
-      # stripper fails the job, so nothing is saved, if any trace of a git dependency is left.
-      - &cache-strip
-        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        run: .config/scripts/cache-strip-private.sh target
-        working-directory: ${{ env.DIR }}
-      - &cache-save
-        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        # The write key (cache-environment) on this step only; runs-on/cache ignores it without a bucket.
-        env:
-          AWS_ACCESS_KEY_ID: ${{ inputs.cache-s3-key-id }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.CACHE_S3_SECRET }}
-        uses: runs-on/cache/save@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ${{ env.DIR }}/target
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-  msrv:
-    needs: scope
-    if: needs.scope.outputs.rust == 'true' && !contains(format(',{0},', inputs.skip-gates), ',msrv,')
-    runs-on: *heavy
-    environment: ${{ github.ref == 'refs/heads/main' && inputs.cache-environment || '' }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: { fetch-depth: 0 }
-      - *private-git
-      - if: inputs.self-test
-        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
-      - if: inputs.self-test
-        run: uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo . demo
-      - *rustc
-      # Fork pull requests can restore the default branch's caches, so the cache holds
-      # crates.io crates only: the save at the end strips everything else first. runs-on/cache is
-      # actions/cache that stores in the runner's S3 bucket when RUNS_ON_S3_BUCKET_CACHE is set.
-      - id: cache
-        uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ${{ env.DIR }}/target
-          key: v1-rust-starter-msrv-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
-          restore-keys: |
-            v1-rust-starter-msrv-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
-            v1-rust-starter-msrv-${{ runner.os }}-${{ runner.arch }}-
-      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
-        with: { tool: just }
-      - run: just msrv
-        working-directory: ${{ env.DIR }}
-      - *cache-strip
-      - *cache-save
-  # Coverage floor on the lines the pull request changed. On main it runs too, against HEAD (no
-  # changed lines, so the floor passes), to keep the instrumented build's cache warm for pull requests.
-  coverage:
-    needs: scope
-    if: >-
-      needs.scope.outputs.rust == 'true'
-      && !contains(format(',{0},', inputs.skip-gates), ',cover,')
-    runs-on: *heavy
-    environment: ${{ github.ref == 'refs/heads/main' && inputs.cache-environment || '' }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with: { fetch-depth: 0 }
-      - *private-git
-      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
-      # In the starter, demo/ is one commit, so the diff is empty and the floor passes; check.sh
-      # proves it rejects an untested change.
-      - if: inputs.self-test
+      - &render
+        if: inputs.self-test
         run: |
           uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo . demo
           cd demo && git init -q -b main && git add -A && git -c user.name=ci -c user.email=ci@example.com commit -qm init
           git update-ref refs/remotes/origin/main HEAD
-      - *rustc
-      # Fork pull requests can restore the default branch's caches, so the cache holds
-      # crates.io crates only: the save at the end strips everything else first. runs-on/cache is
-      # actions/cache that stores in the runner's S3 bucket when RUNS_ON_S3_BUCKET_CACHE is set.
+      # Part of the cache key: rust-toolchain.toml may say stable, so without it a new Rust release
+      # would hit the old key, rebuild everything and never save (an exact hit saves nothing).
+      - &rustc
+        id: rustc
+        if: steps.scope.outputs.rust == 'true'
+        run: echo "version=$(rustc -V | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+        working-directory: ${{ env.DIR }}
+      # Crates only, never our own: the save at the end strips the rest first. On a public repo fork
+      # pull requests can restore the default branch's caches, so git dependencies go too; the key
+      # names the visibility, so a repo made public never restores its private caches. Your own
+      # machine keeps ~/.cargo and target/ on its disk and needs no cache.
       - id: cache
-        uses: runs-on/cache/restore@88d90644011a3a9957fd141a106f5a94f9794203 # v5.0.7
+        if: steps.scope.outputs.rust == 'true' && runner.environment != 'self-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
+            ~/.cargo/git
             ${{ env.DIR }}/target
-          key: v1-rust-starter-cov-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
+          key: v2-rust-starter-check-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
           restore-keys: |
-            v1-rust-starter-cov-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
-            v1-rust-starter-cov-${{ runner.os }}-${{ runner.arch }}-
-      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
-        with: { tool: "just,cargo-llvm-cov,cargo-nextest" }
-      - env:
+            v2-rust-starter-check-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
+            v2-rust-starter-check-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-
+      # Before `just check`: a justfile that no longer imports the starter's recipes would run
+      # stale gates and pass.
+      - run: .config/scripts/wiring-check.sh
+        working-directory: ${{ env.DIR }}
+      - if: steps.scope.outputs.rust != 'true'
+        run: typos
+        working-directory: ${{ env.DIR }}
+      - if: steps.scope.outputs.rust == 'true'
+        env:
+          SKIP_GATES: test,${{ inputs.skip-gates }} # the test job runs them
+        run: just check
+        working-directory: ${{ env.DIR }}
+      # Main only (pull requests cannot write the default branch's cache), and only a new key. The
+      # stripper fails the job, so nothing is saved, if a public repo's cache would name a git dependency.
+      - &cache-strip
+        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        env:
+          KEEP_GIT_CRATES: ${{ github.event.repository.private }}
+        run: .config/scripts/cache-strip-private.sh target
+        working-directory: ${{ env.DIR }}
+      - &cache-save
+        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            ${{ env.DIR }}/target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+  # Every test, once, in one instrumented build: nextest, the doctests, then the coverage floor on
+  # the lines the pull request changed. On main there are no changed lines (BASE is HEAD), so it is
+  # the tests alone, and the push keeps the cache warm for pull requests.
+  test:
+    if: ${{ !(contains(format(',{0},', inputs.skip-gates), ',test,') && contains(format(',{0},', inputs.skip-gates), ',cover,')) }}
+    runs-on: *heavy
+    timeout-minutes: 30
+    env:
+      TOOLS: just cargo-llvm-cov cargo-nextest uv
+    steps:
+      - *checkout
+      - *scope
+      - *private-git
+      - *missing-tools
+      - *install-tools
+      - *uv
+      - *render
+      - *rustc
+      - id: cache
+        if: steps.scope.outputs.rust == 'true' && runner.environment != 'self-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            ${{ env.DIR }}/target
+          key: v2-rust-starter-test-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
+          restore-keys: |
+            v2-rust-starter-test-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
+            v2-rust-starter-test-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-
+      - if: steps.scope.outputs.rust == 'true'
+        env:
           BASE: ${{ inputs.self-test && 'origin/main' || github.base_ref && format('origin/{0}', github.base_ref) || 'HEAD' }}
           FLOOR: ${{ inputs.coverage-floor }}
-        run: just cover "$BASE" "$FLOOR"
+          SKIP: ',${{ inputs.skip-gates }},'
+        run: if [[ $SKIP == *,cover,* ]]; then just test; else just cover "$BASE" "$FLOOR"; fi
+        working-directory: ${{ env.DIR }}
+      - *cache-strip
+      - *cache-save
+  msrv:
+    if: ${{ !contains(format(',{0},', inputs.skip-gates), ',msrv,') }}
+    runs-on: *heavy
+    timeout-minutes: 30
+    env:
+      TOOLS: just
+    steps:
+      - *checkout
+      - *scope
+      - *private-git
+      - *missing-tools
+      - *install-tools
+      - *uv
+      - *render
+      - *rustc
+      - id: cache
+        if: steps.scope.outputs.rust == 'true' && runner.environment != 'self-hosted'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git
+            ${{ env.DIR }}/target
+          key: v2-rust-starter-msrv-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
+          restore-keys: |
+            v2-rust-starter-msrv-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
+            v2-rust-starter-msrv-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-
+      - if: steps.scope.outputs.rust == 'true'
+        run: just msrv
         working-directory: ${{ env.DIR }}
       - *cache-strip
       - *cache-save
   commits:
     if: github.event_name == 'pull_request'
-    runs-on: *light
+    runs-on: &light ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-light || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -290,7 +286,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { fetch-depth: 0 }
       - name: Install gitleaks
-        run: curl -sSfLo gl.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz && echo "79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e  gl.tgz" | sha256sum -c - && sudo tar -xzf gl.tgz -C /usr/local/bin gitleaks
+        run: |
+          if command -v gitleaks; then exit 0; fi
+          cd "$RUNNER_TEMP" && mkdir -p bin && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          curl -sSfLo gl.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz
+          echo "79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e  gl.tgz" | sha256sum -c - && tar -xzf gl.tgz -C bin gitleaks
       - run: gitleaks git --redact --no-banner
   # The optional container files: hadolint, the env-name check, then the image is built, run
   # under compose (secret file, non-root user) and scanned. Nothing is pushed.

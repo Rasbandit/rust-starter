@@ -7,10 +7,13 @@
 #   - the top-level outputs of each profile (binaries, dep-info, docs) and incremental state,
 #   - $CARGO_HOME/git (git dependency checkouts and clones).
 # Then it fails if any file still names a git checkout, so the caller saves nothing.
+# KEEP_GIT_CRATES=true (a private repo, whose caches only its own people can read) keeps the git
+# dependencies too: only workspace crates, other registries, outputs and reports go.
 # Usage: cache-strip-private.sh [TARGET_DIR...]  (default: target). CARGO_LOCK defaults to Cargo.lock.
 set -euo pipefail
 # By hand on a laptop, the default would delete the developer's ~/.cargo/git (private checkouts).
-if [[ -z ${CARGO_HOME:-} && ${CI:-} != true ]]; then
+keep_git=${KEEP_GIT_CRATES:-false}
+if [[ $keep_git != true && -z ${CARGO_HOME:-} && ${CI:-} != true ]]; then
   echo "cache-strip-private: outside CI, set CARGO_HOME to the cargo home to strip (it deletes its git/)" >&2
   exit 1
 fi
@@ -24,8 +27,9 @@ lock=${CARGO_LOCK:-Cargo.lock}
 # lib<name>-<hash>.rlib, which no package name matches, so a deny-list would keep it.
 # Crate files use the name with '-' turned into '_'; .fingerprint and build/ keep the '-'. Both
 # layouts: <name>-<hash>[.ext] entries, and the newer build/<name>/<hash>/ directories.
-pkgs=$(awk '
-  function out() { if (n != "") print (src == "\"registry+https://github.com/rust-lang/crates.io-index\"" ? "keep " : "drop ") n }
+pkgs=$(awk -v git="$keep_git" '
+  function kept() { return src == "\"registry+https://github.com/rust-lang/crates.io-index\"" || (git == "true" && src ~ /^"git\+/) }
+  function out() { if (n != "") print (kept() ? "keep " : "drop ") n }
   /^\[\[package\]\]/ { out(); n = ""; src = "" }
   /^name = / { n = $3; gsub(/"/, "", n) }
   /^source = / { src = $3 }
@@ -34,6 +38,9 @@ alternation() { awk '{ print; t = $0; gsub(/-/, "_", t); if (t != $0) print t }'
 keep=$(sed -n 's/^keep //p' <<<"$pkgs" | alternation)
 drop=$(sed -n 's/^drop //p' <<<"$pkgs" | alternation)
 hash='-[0-9a-f]{16}'
+# Where the sources of a crate that stays live, as its dep-info names them.
+sources='/registry/src/index\\.crates\\.io-'
+[[ $keep_git != true ]] || sources+='|/git/checkouts/'
 
 prune_others() { # DIR: remove what under DIR is neither a profile nor an ancestor of one
   local e
@@ -75,6 +82,10 @@ for dir in "$@"; do
         | sed 's/^lib-//' | sort -u | paste -sd '|' -)
     fi
     allowed=$keep${libs:+|$libs}
+    # Units whose dep-info says their first source is a kept crate's: a workspace crate can share its
+    # name with a crates.io one (our `log` and theirs), and only this tells the two apart.
+    proven=$(find "$profile/deps" -maxdepth 1 -name '*.d' -exec awk -v re="$sources" '
+      FNR == 1 { if ($2 ~ re && match(FILENAME, /-[0-9a-f]+\.d$/)) print substr(FILENAME, RSTART, RLENGTH - 2); nextfile }' {} + 2>/dev/null | sort -u || true)
     for sub in deps build .fingerprint; do
       [[ -d $profile/$sub ]] || continue
       if [[ -n $allowed ]]; then
@@ -89,7 +100,9 @@ for dir in "$@"; do
       if [[ -n $drop ]]; then
         prefix=; [[ $sub == deps ]] && prefix='(lib)?'
         find "$profile/$sub" -mindepth 1 -maxdepth 1 -regextype posix-extended \
-          -regex ".*/$prefix($drop)($hash(\..*)?)?" -exec rm -rf -- {} +
+          -regex ".*/$prefix($drop)($hash(\..*)?)?" -print \
+          | { if [[ -n $proven ]]; then grep -vF -- "$proven" || true; else cat; fi; } \
+          | while IFS= read -r e; do rm -rf -- "$e"; done
       fi
     done
   done <<<"$profiles"
@@ -102,11 +115,12 @@ for dir in "$@"; do
   prune_others "$dir"
   find "$dir" -type f \( -name '*.profraw' -o -name '*.profdata' \) -delete
 done
-rm -rf -- "$cargo_home/git"
+[[ $keep_git == true ]] || rm -rf -- "$cargo_home/git"
 
 # grep -q stops at the first match; 1 is clean, and any other status (an unreadable file) fails.
 # No target directory (every build gate skipped): no build output to leak, nothing to check.
 ((${#dirs[@]})) || { echo "cache-strip-private: no target directory among: $*; only the registry is saved"; exit 0; }
+if [[ $keep_git == true ]]; then echo "cache-strip-private: git dependencies kept (KEEP_GIT_CRATES)"; exit 0; fi
 status=0
 grep -rqF -- /git/checkouts/ "${dirs[@]}" || status=$?
 if ((status != 1)); then

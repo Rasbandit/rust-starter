@@ -66,7 +66,7 @@ lint:
     cargo clippy --workspace --all-targets {{lint_features}} --locked -- -D warnings
     cargo clippy --workspace --all-targets --locked -- -D warnings
 
-# Clippy on the crates changed since the merge base with origin/main (the pre-push hook).
+# Clippy on the crates changed since the merge base with origin/main (the Claude Code Stop hook runs it).
 lint-changed *args:
     .config/scripts/lint-changed.sh {{args}}
 
@@ -133,12 +133,25 @@ msrv:
 commits base head:
     .config/scripts/commit-msg.sh --range {{base}} {{head}}
 
-# Coverage floor on the lines changed since BASE (diff-cover over cargo-llvm-cov's LCOV).
-# The floor is a percentage of changed, instrumented lines; unchanged code is not counted.
-# --no-fail-fast: one failure (some fail only when instrumented) must not hide the others.
+# Every test (doctests too) in one instrumented build, then the coverage floor on the lines changed
+# since BASE (diff-cover over cargo-llvm-cov's LCOV). CI runs the tests here and nowhere else.
+# The floor is a percentage of changed, instrumented lines; unchanged code is not counted, and
+# neither are doctests. --no-fail-fast: one failure must not hide the others.
 cover base="origin/main" floor="80":
     cargo llvm-cov nextest --workspace {{test_features}} --locked --no-tests=warn --no-fail-fast --lcov --output-path target/lcov.info
+    just cover-doc '{{test_features}}'
     uvx '{{diff_cover}}' target/lcov.info --compare-branch='{{base}}' --fail-under='{{floor}}'
+
+# The doctests against the build `cover` just made, so nothing compiles twice. They run, and fail,
+# as in `just test`; their coverage is not reported (stable Rust cannot).
+cover-doc features=test_features:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir=${CARGO_TARGET_DIR:-target}/llvm-cov-target
+    env=$(cargo llvm-cov show-env --sh 2>/dev/null)
+    eval "$env"
+    CARGO_TARGET_DIR=$dir LLVM_PROFILE_FILE=/dev/null RUSTDOCFLAGS="${RUSTDOCFLAGS:-} -C instrument-coverage" \
+      cargo test --doc --workspace {{features}} --locked
 
 # Run every fuzz target for SECONDS each (nightly toolchain, cargo-fuzz). A crash fails.
 fuzz seconds="60":
