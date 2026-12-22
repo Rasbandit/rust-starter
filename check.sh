@@ -110,7 +110,7 @@ scoped() { # scoped WANT DOCS COMMAND: WANT is the scope's rust= after COMMAND c
   rm -rf "$sr/r" && git init -q -b main "$sr/r"
   got=$(cd "$sr/r" && mkdir -p crates web docs && echo 'fn main() {}' > crates/a.rs && echo '# A' > README.md && echo 1 > web/a.ts && commit "feat: a" \
     && base=$(git rev-parse HEAD) && eval "$3" && commit "feat: b" \
-    && env GITHUB_OUTPUT="$sr/out" SELF_HOSTED=false BASE="${4-$base}" DOCS="$2" bash --noprofile --norc -eo pipefail -c "$scope" 2>/dev/null)
+    && env GITHUB_OUTPUT="$sr/out" BASE="${4-$base}" DOCS="$2" bash --noprofile --norc -eo pipefail -c "$scope" 2>/dev/null)
   [[ $got == "rust=$1" ]] || die "scope said '$got', want rust=$1, after: $3"
 }
 scoped false "$docs" 'echo b >> README.md'
@@ -122,6 +122,16 @@ scoped true "$docs" ':' # nothing changed: build
 scoped true "$docs" 'echo b >> README.md' 0123456789012345678901234567890123456789 # the diff fails: build
 scoped true "$docs" 'echo b >> README.md' '' # a push
 rm -rf "$sr"
+srt=$(yq 'explode(.) | .jobs.check.steps[] | select(.run // "" | test("sr-target")) | .run' "$ci")
+for job in check test msrv; do
+  steps=$(yq "explode(.) | .jobs.$job.steps[] | (.id // \"\") + \" \" + (.if // \"\" | trim) + \" \" + (.run // .uses // \"\" | split(\"\n\") | .[0])" "$ci")
+  # Only there, and before anything builds: sr-target refuses a target/ that exists.
+  grep -q "runner.environment == 'self-hosted' if command -v sr-target" <<<"$steps" || die "$job does not run sr-target on your own machine only"
+  [[ $(grep -nE 'command -v sr-target|^rustc ' <<<"$steps" | cut -d: -f2 | cut -c1-6 | paste -sd'|' -) == *"|rustc " ]] || die "$job runs sr-target after the toolchain step: $steps"
+done
+srb=$(mktemp -d) && printf '#!/bin/sh\necho linked\n' > "$srb/sr-target" && chmod +x "$srb/sr-target"
+[[ $(PATH="$srb:$PATH" bash -eo pipefail -c "$srt") == linked && $(bash -eo pipefail -c "$srt") == "::warning::"* ]] || die "the sr-target step must run the machine's command, and only warn without it"
+rm -r "$srb"
 missing=$(yq 'explode(.) | .jobs.test.steps[] | select(.id == "tools") | .run' "$ci")
 [[ $(GITHUB_OUTPUT=/dev/null TOOLS="bash no-such-tool sed nor-this" bash -eo pipefail -c "$missing") == "missing=no-such-tool,nor-this" \
   && $(GITHUB_OUTPUT=/dev/null TOOLS="bash sed" bash -eo pipefail -c "$missing") == "missing=" ]] || die "the tools step does not list exactly the tools the runner lacks"

@@ -5,7 +5,7 @@
 - The tests run once per pull request. The new `test` job (it replaces `coverage`) runs `just cover`: nextest and the doctests in one instrumented build, then the coverage floor. `check` runs every other gate and builds no tests. `test` also runs on main.
 - `just cover` now runs the doctests too (`just cover-doc`), against the build it just made.
 - No job waits for another. The `scope` job is gone: each job decides in its first step whether the change can affect it. A failed or empty diff now builds everything (it used to skip), and code moved to `docs/` counts as a code change.
-- New `runs-on-heavy` and `runs-on-light` inputs, from the repository variables `RUNNER_HEAVY` and `RUNNER_LIGHT` (labels as JSON). Unset means `ubuntu-latest`; fork pull requests always run there. Self-hosted runners keep `target/`, skip GitHub's cache and install only missing tools.
+- New `runs-on-heavy` and `runs-on-light` inputs, from the repository variables `RUNNER_HEAVY` and `RUNNER_LIGHT` (labels as JSON). Unset means `ubuntu-latest`; fork pull requests always run there. Self-hosted runners skip GitHub's cache, install only missing tools, and keep `target/` through the machine's own `sr-target` command (README).
 - Dependencies are cached with `actions/cache`, saved from main only and only for a new key (rustc version, `Cargo.toml`, `Cargo.lock`, repo visibility), after `.config/scripts/cache-strip-private.sh`:
   - Public repo: crates.io crates only (a keep-list, so a renamed `[lib]` of a git dependency goes too). It fails the job, so nothing is saved, if a file still names a git checkout. A public repo with a private git dependency used to save no cache.
   - Private repo: its git dependencies are kept as well.

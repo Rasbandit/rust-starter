@@ -74,12 +74,10 @@ jobs:
     env:
       TOOLS: just cargo-deny typos cargo-shear
     steps:
-      # Your own machine keeps target/ between runs (no cache to restore there); the rest is cleaned.
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0 # origin/main is the copy detector's and the coverage diff's baseline
-          clean: ${{ runner.environment != 'self-hosted' }}
       # Fails closed: a diff error or an empty file list builds everything. --no-renames: code moved
       # to docs/ still counts as a code change.
       - &scope
@@ -87,9 +85,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           DOCS: ${{ inputs.docs-only }}
-          SELF_HOSTED: ${{ runner.environment == 'self-hosted' }}
         run: |
-          if [[ $SELF_HOSTED == true ]]; then git clean -ffdxq -e /target; fi
           rust=true
           if [[ -n $BASE ]] && files=$(git diff --name-only --no-renames "$BASE...HEAD") && [[ -n $files ]] \
             && ! grep -qvE "$DOCS" <<<"$files"; then rust=false; fi
@@ -140,6 +136,13 @@ jobs:
           uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo . demo
           cd demo && git init -q -b main && git add -A && git -c user.name=ci -c user.email=ci@example.com commit -qm init
           git update-ref refs/remotes/origin/main HEAD
+      # Your own machine: it keeps target/ on its disk through a command it provides, `sr-target`, which
+      # links ./target there and gives unchanged files their old time (a checkout makes every file
+      # new, and cargo would rebuild it). Without the command each job builds from nothing.
+      - &sr-target
+        if: steps.scope.outputs.rust == 'true' && runner.environment == 'self-hosted'
+        run: if command -v sr-target >/dev/null; then sr-target; else echo "::warning::this runner has no sr-target, so nothing built is kept between jobs"; fi
+        working-directory: ${{ env.DIR }}
       # Part of the cache key: rust-toolchain.toml may say stable, so without it a new Rust release
       # would hit the old key, rebuild everything and never save (an exact hit saves nothing).
       - &rustc
@@ -211,6 +214,7 @@ jobs:
       - *install-tools
       - *uv
       - *render
+      - *sr-target
       - *rustc
       - id: cache
         if: steps.scope.outputs.rust == 'true' && runner.environment != 'self-hosted'
@@ -248,6 +252,7 @@ jobs:
       - *install-tools
       - *uv
       - *render
+      - *sr-target
       - *rustc
       - id: cache
         if: steps.scope.outputs.rust == 'true' && runner.environment != 'self-hosted'
