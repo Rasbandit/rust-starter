@@ -489,6 +489,13 @@ printf '\nlint: nop\nnop:\n    true\n' >> justfile; rejects "recipe .lint. repla
 printf '\ncheck:\n    just typos\n' >> justfile; rejects "recipe .check. replaces" guards; reset "$init"
 printf '\ncover-doc features="":\n    true\n' >> justfile; rejects "recipe .cover-doc. replaces" guards; reset "$init"
 printf '\nexport SKIP_GATES := "lint,deny"\n' >> justfile; rejects "sets SKIP_GATES" guards; reset "$init"
+# The starter's recipe word for word, run by something else.
+printf "\n[script('true')]\ntypos:\n    typos\n" >> justfile; rejects "recipe .typos. replaces" guards; reset "$init"
+for set in 'shell := ["true"]' 'working-directory := "docs"' 'no-cd' 'default-script' 'dotenv-override'; do
+  printf '\nset %s\n' "$set" >> justfile; rejects "sets .${set%% *}., which changes how every gate runs" guards; reset "$init"
+done
+printf '\nset shell := ["bash", "-uc"]\nset dotenv-load\n' >> justfile
+printf '[settings]\nshell = "our own recipes use arrays"\n' > guards.toml; guards || die "a listed setting was refused"; reset "$init"
 printf '\nlint:\n    true\n' >> justfile; rejects "recipe .lint. replaces" guards
 printf '[recipes]\nlint = "this repo has no Rust yet"\n' > guards.toml; guards || die "a listed recipe was refused"; reset "$init"
 printf '\ntest: fmt-check\ncover base="x" floor="1":\n    cargo nextest run -p config\n' >> project.just; rejects "recipe .cover. replaces" guards

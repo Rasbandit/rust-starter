@@ -35,14 +35,14 @@ GitHub can require green checks on public repos and on paid plans; `.config/scri
 ## `guards`: a pull request cannot quietly loosen its own checks
 The job renders the starter at `_commit` (`.copier-answers.yml`) and fails when:
 - a template-owned file differs. Change it in the starter, or put the setting in your own file (`lints.toml`, `deny.toml`, `justfile`, `lefthook.yml`);
-- your own recipe replaces a gate, or the `justfile` sets `SKIP_GATES`;
+- your own recipe replaces a gate, or the `justfile` sets `SKIP_GATES` or changes how every gate runs (`set shell`, `set working-directory`, `set no-cd`, `set default-script`, `set dotenv-override`);
 - `lints.toml` has a new `allow`, or `deny.toml` a new advisory ignore, with no reason;
 - `deny.toml` has its own `[advisories]` table without `yanked = "deny"`;
 - a debt count in `lints.toml` rose.
 
-When a file or a gate must differ, say why in `guards.toml`.
+When a file, a gate or a setting must differ, say why in `guards.toml`.
 
-What it does not see, so a reviewer must look: whether a reason is true, and changes to `clippy.toml`, the rest of `deny.toml`, `lefthook.yml`, or a variable such as `test_features`. A pull request that changes `rust-starter.yml` can also stop the job from running: **no `guards` check on a pull request counts as red.**
+What it does not see, so a reviewer must look: whether a reason is true, and changes to `clippy.toml`, the rest of `deny.toml`, `lefthook.yml`, `.cargo/config.toml` (a `runner` there decides how tests run), `.config/nextest.toml`, or a variable such as `test_features`. A pull request that changes `rust-starter.yml` can also stop the job from running: **no `guards` check on a pull request counts as red.**
 
 ## A private git dependency
 Set the repository variable `PRIVATE_GIT_URL` (`https://github.com/<owner>/<repo>`) and the secret `PRIVATE_GIT_KEY` (a read-only deploy key). All three workflows read them. Dependabot's pull requests read Dependabot secrets, not Actions secrets: store the key there too.

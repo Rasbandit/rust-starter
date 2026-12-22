@@ -4,7 +4,7 @@ project's own `_commit`, never from the project's copy, so a pull request cannot
 Usage: guards-check.py PROJECT RENDER [BASE]
 BASE is the git ref a pull request goes into; without it only the first two are checked:
 - a template-owned file differs from the render
-- a gate's recipe was replaced, or SKIP_GATES turns gates off
+- a gate's recipe was replaced, SKIP_GATES turns gates off, or a `set` changes what runs every recipe
 - a new `allow` in lints.toml, or a new advisory ignore in deny.toml, has no reason
 - deny.toml's own [advisories] table stopped refusing yanked versions
 - a debt count in lints.toml rose
@@ -21,6 +21,8 @@ from pathlib import Path
 OWNED = [".config/**/*", "docs/starter/*", ".claude/hooks/*", ".github/workflows/rust-starter*.yml"]
 PROJECT_OWNED = {".config/nextest.toml"}
 MAY_BE_DELETED = {".github/workflows/rust-starter-nightly.yml"}  # the `nightly` question
+# `just` settings that change what every recipe runs in: `set shell := ["true"]` makes each gate pass.
+RUNS_RECIPES = ["shell", "default_script", "working_directory", "no_cd", "dotenv_override"]
 USES = re.compile(r"^\s*uses:.*$", re.M)
 
 
@@ -28,8 +30,8 @@ def main(project, render, base):
     problems = []
     guards = tomllib.loads(read(project / "guards.toml") or "")
     for table, entries in guards.items():
-        if table not in ("files", "recipes") or not isinstance(entries, dict):
-            problems.append(f"guards.toml: unknown table [{table}]; use [files] and [recipes]")
+        if table not in ("files", "recipes", "settings") or not isinstance(entries, dict):
+            problems.append(f"guards.toml: unknown table [{table}]; use [files], [recipes] and [settings]")
             continue
         for name, reason in entries.items():
             if not has_reason(reason):
@@ -37,7 +39,7 @@ def main(project, render, base):
     files = guards.get("files", {})
     recipes = guards.get("recipes", {})
     problems += template_files(project, render, files)
-    problems += replaced_gates(project, render, recipes)
+    problems += replaced_gates(project, render, recipes, guards.get("settings", {}))
     if base:
         # Where the branch left it: the base may have moved on since this run's merge commit.
         fork = subprocess.run(
@@ -99,14 +101,21 @@ def dump(project):
     )
 
 
-def replaced_gates(project, render, listed):
+def replaced_gates(project, render, listed, settings):
     out = dump(project)
     if out.returncode != 0:
         yield f"justfile cannot be read: {out.stderr.strip()}"
         return
-    ours, theirs = json.loads(out.stdout), json.loads(dump(render).stdout)["recipes"]
+    ours, starter = json.loads(out.stdout), json.loads(dump(render).stdout)
+    theirs = starter["recipes"]
     if "SKIP_GATES" in ours["assignments"]:
         yield "justfile sets SKIP_GATES, which turns gates off in CI too; remove it"
+    for name in RUNS_RECIPES:
+        if ours["settings"].get(name) != starter["settings"].get(name) and name not in settings:
+            yield (
+                f"justfile sets `{name.replace('_', '-')}`, which changes how every gate runs. Remove it, or say why in "
+                f'guards.toml, under [settings]: {name} = "<why>"'
+            )
     loop = re.search(r"^\s*for gate in ([\w -]+); do", read(render / ".config/starter.just"), re.M)
     for gate in ["check", "cover", "cover-doc", "msrv", "_also", *loop[1].split()]:
         recipe = ours["recipes"].get(gate)
@@ -114,7 +123,7 @@ def replaced_gates(project, render, listed):
             continue
         if recipe is None:
             yield f"the recipe `{gate}` is gone; import '.config/starter.just' in justfile"
-        elif any(recipe[part] != theirs[gate][part] for part in ("body", "dependencies", "parameters")):
+        elif any(recipe[part] != theirs[gate][part] for part in ("body", "dependencies", "parameters", "attributes")):
             yield (
                 f"your recipe `{gate}` replaces the starter's gate. Remove it, or say why in "
                 f'guards.toml, under [recipes]: {gate} = "<why>"'
