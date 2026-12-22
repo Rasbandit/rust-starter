@@ -1,24 +1,26 @@
 # Changelog
 
 ## Unreleased
-### Faster CI
-- The starter stays network-neutral: `check.sh` fails if any tracked file other than docs names a LAN address or a `LAN_*` variable. A project's CI profile (runners, mirrors, caches) lives in the project and reaches the shared workflows only as inputs.
-- Rust jobs cache crates.io crates only, through `runs-on/cache`. It behaves like actions/cache and stores in the runner's S3 bucket (`RUNS_ON_S3_BUCKET_CACHE`) when one is set.
-  - Before each save from main, `.config/scripts/cache-strip-private.sh` keeps only crates.io crates (a keep-list, so a renamed `[lib]` of a git dependency is removed too) and removes profile outputs, coverage data and `~/.cargo/git`.
-  - Cache keys include the rustc version and `Cargo.toml`, so a new stable release or an MSRV bump saves a fresh cache.
-  - It handles both cargo build-dir layouts (the newer `build/<pkg>/<hash>/` one has no `.fingerprint/`) and removes anything in `target/` that is not a profile.
-  - If any file still names a git checkout, or a file cannot be read, it fails the job, so nothing is saved.
-  - With no `target/` (every build gate skipped) it passes: there is no build output to leak.
-  - Runners whose S3 cache key is read-only: new inputs `cache-environment` and `cache-s3-key-id`. On main, check, msrv and coverage use that environment, and only the save step gets its `CACHE_S3_SECRET`. `rust-starter.yml` passes the repository variables `CACHE_WRITER_ENVIRONMENT` and `CACHE_S3_KEY_ID`; unset changes nothing.
-  - Outside CI (`CI` not `true`) it refuses to run unless `CARGO_HOME` is set, so a run by hand does not delete the developer's `~/.cargo/git`.
-  - A public repo with a private git dependency now gets a cache too; until now it saved none.
-- Coverage also runs on main, against `HEAD` (no changed lines), so its instrumented build is cached for pull requests.
-- CI builds use `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-only`. Panics and backtraces keep file and line, and the build and cache get smaller.
-- New `runs-on-heavy` and `runs-on-light` inputs (runner labels as JSON). Heavy: check, msrv, coverage, docker; light: scope, commits, secrets. `rust-starter.yml` passes the repository variables `RUNNER_LABELS_HEAVY` and `RUNNER_LABELS_LIGHT`. Pull requests whose code is not from the repo always run on `ubuntu-latest`. `rust-nightly.yml` takes `runs-on-heavy` for fuzz and mutants, and `rust-starter-nightly.yml` passes `RUNNER_LABELS_HEAVY`. `check.sh` fails if a reusable job has no class.
+### Faster CI and hooks
+- The tests run once per pull request. The new `test` job (it replaces `coverage`) runs `just cover`: nextest and the doctests in one instrumented build, then the coverage floor. `check` runs every other gate and builds no tests. `test` also runs on main.
+- `just cover` now runs the doctests too (`just cover-doc`), against the build it just made.
+- No job waits for another. The `scope` job is gone: each job decides in its first step whether the change can affect it. A failed or empty diff now builds everything (it used to skip), and code moved to `docs/` counts as a code change.
+- New `runs-on-heavy` and `runs-on-light` inputs, from the repository variables `RUNNER_HEAVY` and `RUNNER_LIGHT` (labels as JSON). Unset means `ubuntu-latest`; fork pull requests always run there. Self-hosted runners keep `target/`, skip GitHub's cache and install only missing tools.
+- Dependencies are cached with `actions/cache`, saved from main only and only for a new key (rustc version, `Cargo.toml`, `Cargo.lock`, repo visibility), after `.config/scripts/cache-strip-private.sh`:
+  - Public repo: crates.io crates only (a keep-list, so a renamed `[lib]` of a git dependency goes too). It fails the job, so nothing is saved, if a file still names a git checkout. A public repo with a private git dependency used to save no cache.
+  - Private repo: its git dependencies are kept as well.
+  - A crates.io crate that shares its name with a workspace crate (e.g. `log`) stays cached.
+  - Outside CI it refuses to run unless `CARGO_HOME` is set.
+- CI builds use `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
+- Git hooks compile nothing. Pre-commit runs rustfmt, typos and gitleaks on the staged files, in parallel; pre-push runs rustfmt and typos on the whole tree, lints drift and the pushed commits' subjects. Clippy moved out of pre-push; the Claude Code Stop hook and CI keep it.
+- `just wiring` fails outside CI when the git hooks are not installed, and says the command to run.
+- `check.sh` fails if a tracked file names a LAN address or a `LAN_*` variable.
 - **Upgrade:**
-  - `copier update` adds `.config/scripts/cache-strip-private.sh` and the two `runs-on-*` lines, and deletes no project file.
-  - The old `v0-rust-starter*` rust-cache entries are no longer read. They expire after a week unused.
-  - Your own workflows that use `Swatinem/rust-cache` with a private git dependency on a public repo still save `~/.cargo/git`. Switch them to restore, then strip, then save, as `rust-ci.yml` does.
+  - Required checks: `rust / scope` and `rust / coverage` no longer exist. Require `rust / test` instead, or pull requests wait forever.
+  - `.claude/settings.json` is yours: add `.config/scripts/wiring-check.sh --hooks-installed` to its SessionStart hook (see the template) to be told when the git hooks are missing.
+  - A project with its own `cover` recipe: run your doctests in it (`just cover-doc '<features>'`), since CI runs no others.
+  - The old `v0-rust-starter*` cache entries are no longer read and expire after a week.
+  - Your own workflows that use `Swatinem/rust-cache` with a private git dependency on a public repo still save `~/.cargo/git`. Restore, strip, then save, as `rust-ci.yml` does.
 - `just varlock-run FILTER CMD`: the Varlock version check and run command, for project recipes; `just run` uses it.
 ### Required checks, optional nightly, review follow-ups
 - `.config/scripts/require-checks.sh OWNER/REPO`: a ruleset that requires every `rust-starter.yml` job on a new repo (`--dry-run` prints it). It refuses a repo older than a week or one with a ruleset or branch protection.
