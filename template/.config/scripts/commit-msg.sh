@@ -30,7 +30,7 @@ if [[ ${1:-} == --range ]]; then check_log "$2..$3"; exit; fi
 if [[ ${1:-} == --pushed ]]; then
   fail=0
   remotes=--remotes
-  if git remote | grep -qxF -- "$2"; then remotes+="=$2"; fi # a push to a bare URL has no name
+  if grep -qxF -- "$2" < <(git remote); then remotes+="=$2"; fi # a push to a bare URL has no name
   while read -r _ sha _ old; do
     [[ $sha =~ [^0] ]] || continue # a deleted branch
     known=(--not "$remotes")
