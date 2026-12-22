@@ -28,6 +28,7 @@ setup:
     if p=$(git config core.hooksPath); then
       if .config/scripts/wiring-check.sh --hooks-path; then
         echo "core.hooksPath is '$p' and its hooks call the starter's scripts: nothing to install."
+        .config/scripts/tools-check.sh
         exit 0
       fi
       echo "core.hooksPath is set to '$p', so lefthook cannot install its hooks." >&2
@@ -35,7 +36,14 @@ setup:
       echo "or lefthook-local.yml, then run: git config --unset core.hooksPath && just setup" >&2
       exit 1
     fi
+    .config/scripts/tools-check.sh
     lefthook install
+
+# Where CI runs (RUNNER_HEAVY, RUNNER_LIGHT), the git hooks, and whether anything blocks a red merge.
+# Prints what it will change and asks first. See .config/scripts/setup-repo.sh for the options.
+[positional-arguments]
+setup-repo *args:
+    @.config/scripts/setup-repo.sh "$@"
 
 # Every gate runs, even after one fails; the failed ones are listed at the end. SKIP_GATES
 # (comma-separated, e.g. `lint,test`) skips gates the project's own CI already runs.

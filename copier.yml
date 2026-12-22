@@ -53,6 +53,7 @@ _skip_if_exists:
   - /lints.toml
   - clippy.toml
   - /deny.toml
+  - guards.toml
   - rust-toolchain.toml
   - rustfmt.toml
   - .editorconfig

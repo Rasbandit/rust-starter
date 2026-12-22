@@ -1,0 +1,7 @@
+# Project-owned: `copier update` never touches it. CI's `guards` job compares this project with the
+# starter; list here what may differ, each with the reason. Anyone reviewing reads this file first.
+#
+# [files]    template-owned files that must differ here
+# ".github/workflows/rust-starter.yml" = "passes the key of our private dependency"
+# [recipes]  gates your own recipe replaces with one that cannot fail
+# typos = "this repo holds only translations, which it cannot read"

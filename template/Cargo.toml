@@ -12,7 +12,8 @@ publish = false
 
 [workspace.dependencies]
 config = { path = "crates/config" }
-invariant = { path = "crates/invariant" }
+# Uncomment at its first use (cargo refuses an entry no crate uses):
+# invariant = { path = "crates/invariant" }
 telemetry = { path = "crates/telemetry" }
 anyhow = "1.0.105"
 thiserror = "2.0.21"
@@ -26,10 +27,6 @@ opentelemetry_sdk = { version = "0.33.1", default-features = false, features = [
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client"] }
 tracing-opentelemetry = { version = "0.34.0", default-features = false }
 dhat = "0.3.3"
-
-# Ready for its first use, so not a leftover. Delete this once a crate depends on it.
-[workspace.metadata.cargo-shear]
-ignored = ["invariant"]
 
 # Release builds: whole-program optimisation, smaller binaries. `cargo build --release`.
 [profile.release]

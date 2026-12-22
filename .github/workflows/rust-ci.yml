@@ -310,6 +310,40 @@ jobs:
           curl -sSfLo gl.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz
           echo "79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e  gl.tgz" | sha256sum -c - && tar -xzf gl.tgz -C bin gitleaks
       - run: gitleaks git --redact --no-banner
+  # Does the pull request loosen what checks it? The judge is not its own copy: this workflow is
+  # pinned to a starter commit, and the script and the files to compare come from a render of the
+  # starter at the project's `_commit`, which must be on the starter's main branch (a commit of a
+  # fork can be fetched from here too). just only reads the justfile, it runs nothing.
+  guards:
+    runs-on: *light
+    timeout-minutes: 5
+    env:
+      TOOLS: just uv
+    steps:
+      - *checkout
+      - *missing-tools
+      - *install-tools
+      - *uv
+      - *render
+      - id: guards
+        env:
+          STARTER: ${{ inputs.self-test && github.workspace || 'https://github.com/Rasbandit/rust-starter' }}
+          ANY_COMMIT: ${{ inputs.self-test }}
+          BASE: ${{ !inputs.self-test && github.base_ref && format('origin/{0}', github.base_ref) || '' }}
+        run: |
+          stop() { echo "::error::$*"; exit 1; }
+          commit=$(sed -nE 's/^_commit: *([A-Za-z0-9][A-Za-z0-9._-]*)$/\1/p' .copier-answers.yml)
+          [[ -n $commit ]] || stop "guards: .copier-answers.yml has no _commit"
+          tmp=$(mktemp -d)
+          git clone -q "$STARTER" "$tmp/starter"
+          sha=$(git -C "$tmp/starter" rev-parse -q --verify "$commit^{commit}") || stop "guards: the starter has no commit $commit (.copier-answers.yml)"
+          if [[ $ANY_COMMIT != true ]] && ! git -C "$tmp/starter" merge-base --is-ancestor "$sha" origin/HEAD; then
+            stop "guards: $commit (.copier-answers.yml) is not on the starter's main branch"
+          fi
+          grep -v '^_' .copier-answers.yml > "$tmp/answers.yml"
+          uvx copier@9.19.1 copy --quiet --defaults --vcs-ref="$sha" --data-file "$tmp/answers.yml" "$tmp/starter" "$tmp/render"
+          uv run -q --no-project --python '>=3.11' "$tmp/render/.config/scripts/guards-check.py" . "$tmp/render" "$BASE"
+        working-directory: ${{ env.DIR }}
   # The optional container files: hadolint, the env-name check, then the image is built, run
   # under compose (secret file, non-root user) and scanned. Nothing is pushed.
   docker:
