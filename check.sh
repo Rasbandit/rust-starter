@@ -126,6 +126,9 @@ scoped true "$docs" ':' # nothing changed: build
 scoped true "$docs" 'echo b >> README.md' 0123456789012345678901234567890123456789 # the diff fails: build
 scoped true "$docs" 'echo b >> README.md' '' # a push
 scoped true '(\.md|^web/' 'echo b >> crates/a.rs' # not a valid regex: build, not skip everything
+# A regex that matches an empty line matches every path: an unset one, a YAML | block, an optional group.
+for d in '' $'(\\.md|^web/.*)$\n' $'\n^docs/' '(\.md)?' '^web/|'; do scoped true "$d" 'echo b >> crates/a.rs'; done
+scoped true '--help' 'echo b >> crates/a.rs' # a pattern, never an option of grep
 rm -rf "$sr"
 srt=$(yq 'explode(.) | .jobs.check.steps[] | select(.run // "" | test("sr-target")) | .run' "$ci")
 for job in check test msrv; do
@@ -148,9 +151,10 @@ strip_fixture() { # a target dir with crates.io crates (serde; md-5, whose libra
   rm -rf "$1" && mkdir -p "$1" && cd "$1"
   local io='source = "registry+https://github.com/rust-lang/crates.io-index"' git='source = "git+https://github.com/Org/private?rev=a#a"'
   printf '[[package]]\nname = "%s"\nversion = "0.1.0"\n%s\n\n' room-core "$git" rc-proto "$git" serde "$io" md-5 "$io" \
-    c "$git" libc "$io" log "$io" corp-secret 'source = "registry+https://crates.corp.example/index"' > Cargo.lock
+    c "$git" libc "$io" log "$io" cfg-if "$io" corp-cfg-if 'source = "registry+https://crates.corp.example/index"' corp-secret 'source = "registry+https://crates.corp.example/index"' > Cargo.lock
   printf '[[package]]\nname = "app"\nversion = "0.1.0"\n\n[[package]]\nname = "log"\nversion = "0.1.0"\n' >> Cargo.lock
-  local p h=0123456789abcdef
+  local p h=0123456789abcdef i=aaaaaaaaaaaaaaaa j=bbbbbbbbbbbbbbbb io_src=/h/.cargo/registry/src/index.crates.io-1 git_src=/h/.cargo/git/checkouts/private-1/a corp_src=/h/.cargo/registry/src/crates.corp.example-2
+  dep_info() { echo "$PWD/$1: $2" > "$1"; } # FILE SOURCE: what rustc writes beside a crate; the first source is the crate's root
   for p in target/debug target/llvm-cov-target/debug target/wasm32v1-none/release; do
     mkdir -p "$p/deps" "$p/build/room-core-$h/out" "$p/.fingerprint/serde-$h" "$p/.fingerprint/room-core-$h" "$p/incremental/x" "$p/build/serde/$h/out" "$p/build/room-core/$h/out" \
       "$p/.fingerprint/md-5-$h" "$p/.fingerprint/rc-proto-$h" "$p/.fingerprint/corp-secret-$h"
@@ -159,6 +163,19 @@ strip_fixture() { # a target dir with crates.io crates (serde; md-5, whose libra
     touch "$p/.fingerprint/md-5-$h/lib-md5" "$p/.fingerprint/md-5-$h/lib-md5.json" "$p/deps/libmd5-$h.rlib" "$p/deps/md5-$h.d" \
       "$p/.fingerprint/rc-proto-$h/lib-rcp" "$p/deps/librcp-$h.rlib" "$p/deps/librcp-$h.rmeta" "$p/deps/rcp-$h.d" \
       "$p/deps/libcorp_secret-$h.rlib" "$p/deps/corp_secret-$h.d"
+    touch "$p/.fingerprint/serde-$h/lib-serde" "$p/.fingerprint/room-core-$h/run-build-script-build-script-build"
+    dep_info "$p/deps/serde-$h.d" $io_src/serde-0.1.0/src/lib.rs
+    dep_info "$p/build/serde/$h/out/serde-$h.d" $io_src/serde-0.1.0/src/lib.rs
+    dep_info "$p/deps/md5-$h.d" $io_src/md-5-0.1.0/src/lib.rs
+    # A private crate can set `[lib] name = "cfg_if"`, the name of crates.io's cfg-if.
+    mkdir -p "$p/.fingerprint/corp-cfg-if-$h" "$p/.fingerprint/cfg-if-$i"
+    touch "$p/.fingerprint/corp-cfg-if-$h/lib-cfg_if" "$p/.fingerprint/cfg-if-$i/lib-cfg_if" "$p"/deps/libcfg_if-{$h,$i,$j}.{rlib,rmeta}
+    dep_info "$p/deps/cfg_if-$h.d" $corp_src/corp-cfg-if-0.1.0/src/lib.rs
+    dep_info "$p/deps/cfg_if-$i.d" $io_src/cfg-if-0.1.0/src/lib.rs
+    # serde's build script: the program (it has dep-info), and its run, which only its package names.
+    mkdir -p "$p/build/serde-$i" "$p/.fingerprint/serde-$i" "$p/build/serde-$j/out" "$p/.fingerprint/serde-$j"
+    touch "$p/.fingerprint/serde-$i/build-script-build-script-build" "$p/.fingerprint/serde-$j/run-build-script-build-script-build" "$p/build/serde-$j/out/gen.rs"
+    dep_info "$p/build/serde-$i/build_script_build-$i.d" $io_src/serde-0.1.0/build.rs
   done
   # The newer build-dir layout: no .fingerprint/, each package in build/<pkg>/<hash>/; a build
   # script's output names no checkout, so only the stripper can remove it.
@@ -167,29 +184,43 @@ strip_fixture() { # a target dir with crates.io crates (serde; md-5, whose libra
     target/doc/app/build/serde target/..hidden target/wasm32v1-none/doc/priv/build/serde/x/fingerprint
   touch "$p/build/serde/$h/out/libserde-$h.rlib" "$p/deps/libserde-$h.rlib" "$p/deps/libroom_core-$h.rlib" target/nextest/ci/junit.xml target/tmp/x \
     target/doc/app/build/serde/index.html target/..hidden/x
+  # As cargo 1.100 lays it out: a crate, its build script and the script's run, each in its own hash.
+  mkdir -p "$p"/build/{cfg-if,corp-cfg-if,serde}/{$h,$i,$j}/{out,fingerprint}
+  dep_info "$p/deps/serde-$h.d" $io_src/serde-0.1.0/src/lib.rs
+  dep_info "$p/build/serde/$h/out/serde-$h.d" $io_src/serde-0.1.0/src/lib.rs
+  dep_info "$p/build/serde/$i/out/build_script_build.d" $io_src/serde-0.1.0/build.rs
+  touch "$p/build/serde/$j/fingerprint/run-build-script-build-script-build"
+  dep_info "$p/build/serde/$j/out/zstd.d" zstd/lib/common.h # C code its script built
+  dep_info "$p/build/cfg-if/$i/out/cfg_if-$i.d" $io_src/cfg-if-0.1.0/src/lib.rs
+  dep_info "$p/build/cfg-if/$h/out/cfg_if-$h.d" $corp_src/cfg-if-0.1.0/src/lib.rs # its lockfile entry moved here from a private registry
+  dep_info "$p/build/corp-cfg-if/$h/out/cfg_if-$h.d" $corp_src/corp-cfg-if-0.1.0/src/lib.rs
+  touch "$p"/build/cfg-if/{$h,$i,$j}/out/libcfg_if.rmeta
   # Git crate `c` writes libc-<hash>.rlib, the name of crates.io libc's library.
   touch target/debug/deps/libc-fedcba9876543210.rlib "target/debug/deps/liblibc-$h.rlib"
+  dep_info "target/debug/deps/libc-$h.d" $io_src/libc-0.1.0/src/lib.rs
+  dep_info target/debug/deps/c-fedcba9876543210.d $git_src/src/lib.rs
   # A workspace crate `log` beside crates.io's: only the dep-info tells which hash is whose.
   local l=1111111111111111 w=2222222222222222 g=3333333333333333
   p=target/debug
   mkdir -p "$p/.fingerprint/log-$l" "$p/.fingerprint/log-$w"
+  touch "$p"/.fingerprint/log-{$l,$w}/lib-log
   touch "$p"/deps/liblog-{$l,$w,$g}.rlib
-  echo "$PWD/$p/deps/log-$l.d: /h/.cargo/registry/src/index.crates.io-1/log-0.4.1/src/lib.rs" > "$p/deps/log-$l.d"
+  echo "$PWD/$p/deps/log-$l.d: /h/.cargo/registry/src/index.crates.io-1/log-0.1.0/src/lib.rs" > "$p/deps/log-$l.d"
   echo "$PWD/$p/deps/log-$w.d: crates/log/src/lib.rs /h/.cargo/registry/src/index.crates.io-1/x.rs" > "$p/deps/log-$w.d"
   p=target/new/debug
   mkdir -p "$p"/build/log/{$l,$w,$g}/out
-  echo "$PWD/$p/build/log/$l/out/log-$l.d: /h/.cargo/registry/src/index.crates.io-1/log-0.4.1/src/lib.rs" > "$p/build/log/$l/out/log-$l.d"
+  echo "$PWD/$p/build/log/$l/out/log-$l.d: /h/.cargo/registry/src/index.crates.io-1/log-0.1.0/src/lib.rs" > "$p/build/log/$l/out/log-$l.d"
   echo "$PWD/$p/build/log/$w/out/log-$w.d: crates/log/src/lib.rs" > "$p/build/log/$w/out/log-$w.d"
   echo "private generated code" > "$p/build/room-core/$h/out/gen.rs"
   touch target/lcov.info target/CACHEDIR.TAG target/llvm-cov-target/a.profraw target/llvm-cov-target/demo.profdata
   mkdir -p target/doc/app cargo/git/checkouts/private-1 cargo/git/db/private-1
-  mkdir -p cargo/registry/{index,cache,src}/{index.crates.io-1,crates.corp.example-2}
+  mkdir -p cargo/registry/{index,cache,src}/{index.crates.io-1,crates.corp.example-2,index.crates.io-mirror.example-3}
 }
 strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
 (
   strip_fixture "$sf/w"
   CARGO_HOME=$PWD/cargo "$strip" target >"$log" 2>&1 || { cat "$log"; die "the stripper failed on a clean tree"; }
-  h=0123456789abcdef
+  h=0123456789abcdef i=aaaaaaaaaaaaaaaa j=bbbbbbbbbbbbbbbb
   for p in target/debug target/llvm-cov-target/debug target/wasm32v1-none/release; do
     [[ -f $p/deps/libserde-$h.rlib && -f $p/deps/serde-$h.d && -d $p/.fingerprint/serde-$h && -f $p/build/serde/$h/out/libserde-$h.rlib ]] || die "the stripper dropped a crates.io crate in $p"
     [[ -f $p/deps/libmd5-$h.rlib && -f $p/deps/md5-$h.d && -f $p/.fingerprint/md-5-$h/lib-md5 ]] || die "the stripper dropped a crates.io crate whose library is renamed in $p"
@@ -205,6 +236,13 @@ strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
     || die "the stripper left reports, docs or CARGO_HOME/git"
   [[ -f target/new/debug/build/serde/$h/out/libserde-$h.rlib && -f target/new/debug/deps/libserde-$h.rlib ]] || die "the stripper dropped a crates.io crate in the newer layout"
   [[ ! -e target/new/debug/build/room-core && ! -e target/new/debug/deps/libroom_core-$h.rlib ]] || die "the stripper left a git crate in the newer layout"
+  for p in target/debug target/llvm-cov-target/debug target/wasm32v1-none/release; do
+    [[ $(cd $p && echo deps/*cfg_if* .fingerprint/*cfg-if*) == "deps/cfg_if-$i.d deps/libcfg_if-$i.rlib deps/libcfg_if-$i.rmeta .fingerprint/cfg-if-$i" ]] \
+      || die "a crate from another registry that builds cfg_if, or one without dep-info, must go and crates.io's cfg-if stay: $(ls $p/deps $p/.fingerprint)"
+    [[ -f $p/build/serde-$i/build_script_build-$i.d && -d $p/.fingerprint/serde-$i && -f $p/build/serde-$j/out/gen.rs && -d $p/.fingerprint/serde-$j ]] \
+      || die "the stripper dropped a crates.io build script or its run, so cargo would rebuild what needs it"
+  done
+  [[ $(cd target/new/debug/build && echo *cfg-if*/* serde/*) == "cfg-if/$i serde/$h serde/$i serde/$j" ]] || die "the newer layout keeps units by dep-info, not by name: $(cd target/new/debug/build && echo */*)"
   [[ ! -e target/nextest && ! -e target/tmp && ! -e target/doc && ! -e target/..hidden && ! -e target/wasm32v1-none/doc ]] || die "the stripper left a directory that is not a profile"
   [[ ! -e target/debug/deps/libc-fedcba9876543210.rlib && -f target/debug/deps/liblibc-$h.rlib ]] || die "the stripper kept a git crate named like a crates.io library"
   [[ -f target/debug/deps/liblog-1111111111111111.rlib && -d target/debug/.fingerprint/log-1111111111111111 ]] || die "the stripper dropped crates.io's log because a workspace crate has its name"
@@ -213,7 +251,7 @@ strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
   [[ $(ls target/new/debug/build/log) == 1111111111111111 ]] || die "in the newer layout the stripper must keep crates.io's log and drop the workspace's: $(ls target/new/debug/build/log 2>&1)"
   # A private repo keeps its git dependencies, checkouts included, and still drops its own crates.
   strip_fixture "$sf/w"
-  echo "/h/.cargo/git/checkouts/private-1/a/src/lib.rs" > "target/debug/deps/room_core-$h.d"
+  for f in room_core rcp; do echo "x: /h/.cargo/git/checkouts/private-1/a/src/lib.rs" > "target/debug/deps/$f-$h.d"; done
   KEEP_GIT_CRATES=true CARGO_HOME=$PWD/cargo "$strip" target >"$log" 2>&1 || { cat "$log"; die "the stripper failed with KEEP_GIT_CRATES"; }
   for f in "deps/libroom_core-$h.rlib" "deps/librcp-$h.rlib" "build/room-core-$h" ".fingerprint/rc-proto-$h" "deps/libserde-$h.rlib"; do
     [[ -e target/debug/$f ]] || die "KEEP_GIT_CRATES dropped $f"
@@ -223,11 +261,16 @@ strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
   strip_fixture "$sf/w"
   CARGO_HOME=$PWD/cargo "$strip" target/ >"$log" 2>&1 && [[ -f target/debug/deps/libserde-$h.rlib ]] || { cat "$log"; die "the stripper given target/ (trailing slash) dropped crates.io crates"; }
   strip_fixture "$sf/w"
-  echo "/home/runner/.cargo/git/checkouts/private-1/a/src/lib.rs" > target/debug/deps/serde-0123456789abcdef.d
+  echo "/home/runner/.cargo/git/checkouts/private-1/a/src/lib.rs" >> target/debug/deps/serde-0123456789abcdef.d
   CARGO_HOME=$PWD/cargo rejects "still name a git checkout" "$strip" target
+  for f in crates.corp.example-2 internal.example-0123456789abcdef index.crates.io-mirror.example-3; do
+    strip_fixture "$sf/w"
+    printf 'a\0/home/runner/.cargo/registry/src/%s/corp-secret-0.1.0/src/lib.rs\0b' $f > target/debug/deps/libserde-0123456789abcdef.rlib
+    CARGO_HOME=$PWD/cargo rejects "another registry" "$strip" target
+  done
   # Many leaks: a grep piped into head can die of SIGPIPE and look clean.
   strip_fixture "$sf/w"
-  for i in $(seq 1 400); do echo "/home/runner/.cargo/git/checkouts/private-1/a/src/$i.rs" > "target/debug/deps/serde-$(printf '%016x' "$i").d"; done
+  for i in $(seq 1 400); do printf 'x: /h/.cargo/registry/src/index.crates.io-1/serde-0.1.0/src/lib.rs\n/home/runner/.cargo/git/checkouts/private-1/a/src/%s.rs\n' "$i" > "target/debug/deps/serde-$(printf '%016x' "$i").d"; done
   CARGO_HOME=$PWD/cargo rejects "still name a git checkout" "$strip" target
   # An unreadable file: grep exits 2, which must not pass as clean.
   strip_fixture "$sf/w"

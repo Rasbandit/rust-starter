@@ -78,8 +78,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0 # origin/main is the copy detector's and the coverage diff's baseline
-      # Fails closed: a diff error, an empty file list or an invalid regex builds everything. --no-renames: code moved
-      # to docs/ still counts as a code change.
+      # Fails closed: a diff error, an empty file list or an unusable regex builds everything. One that
+      # matches an empty line (it is empty, or a YAML | block ends it with a newline) matches every
+      # path. --no-renames: code moved to docs/ still counts as a code change.
       - &scope
         id: scope
         env:
@@ -87,8 +88,8 @@ jobs:
           DOCS: ${{ inputs.docs-only }}
         run: |
           rust=true
-          if [[ -n $BASE ]] && files=$(git diff --name-only --no-renames "$BASE...HEAD") && [[ -n $files ]]; then
-            other=0; grep -qvE "$DOCS" <<<"$files" || other=$?
+          if [[ -n $BASE ]] && files=$(git diff --name-only --no-renames "$BASE...HEAD") && [[ -n $files ]] && ! grep -qE -e "$DOCS" <<<""; then
+            other=0; grep -qvE -e "$DOCS" <<<"$files" || other=$?
             if ((other == 1)); then rust=false; fi # 1: every path matches; 2: DOCS is not a valid regex
           fi
           echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
@@ -181,7 +182,8 @@ jobs:
         run: just check
         working-directory: ${{ env.DIR }}
       # Main only (pull requests cannot write the default branch's cache), and only a new key. The
-      # stripper fails the job, so nothing is saved, if a public repo's cache would name a git dependency.
+      # stripper fails the job, so nothing is saved, if a public repo's cache would name a git
+      # dependency or another registry's.
       - &cache-strip
         if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         env:

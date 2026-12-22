@@ -6,7 +6,7 @@
 #     and every crate from another registry,
 #   - the top-level outputs of each profile (binaries, dep-info, docs) and incremental state,
 #   - $CARGO_HOME/git (git dependency checkouts and clones), and other registries in $CARGO_HOME/registry.
-# Then it fails if any file still names a git checkout, so the caller saves nothing.
+# Then it fails if any file still names a git checkout or another registry's sources, so the caller saves nothing.
 # KEEP_GIT_CRATES=true (a private repo, whose caches only its own people can read) keeps the git
 # dependencies too: only workspace crates, other registries, outputs and reports go.
 # Usage: cache-strip-private.sh [TARGET_DIR...]  (default: target). CARGO_LOCK defaults to Cargo.lock.
@@ -20,27 +20,85 @@ fi
 cargo_home=${CARGO_HOME:-$HOME/.cargo}
 lock=${CARGO_LOCK:-Cargo.lock}
 (($#)) || set -- target
+crates_io='^index\.crates\.io-[0-9a-f]+$' # not index.crates.io-mirror.example-<hash>, another host
 [[ -f $lock ]] || { echo "cache-strip-private: $lock not found" >&2; exit 1; }
 
-# Keep-list, not a deny-list: an entry in deps/, build/ or .fingerprint/ stays only if it is named
-# after a crates.io package. A git dependency whose library is renamed ([lib] name) writes
-# lib<name>-<hash>.rlib, which no package name matches, so a deny-list would keep it.
-# Crate files use the name with '-' turned into '_'; .fingerprint and build/ keep the '-'. Both
-# layouts: <name>-<hash>[.ext] entries, and the newer build/<name>/<hash>/ directories.
-pkgs=$(awk -v git="$keep_git" '
+# Keep-list, not a deny-list: a compiled unit stays only if its own dep-info (rustc's .d file) says its
+# first source is a crates.io package of this lockfile. Names prove nothing: any crate can set
+# `[lib] name = "cfg_if"`. No dep-info, or one that names no such source: the unit goes.
+# The one unit without dep-info is a build script's run (its output): it is named after its package,
+# so it stays if every package of that name in the lockfile is kept. Without it cargo would run
+# the script again and rebuild everything above it.
+declare -A keep=() drop=() origin=()
+while read -r verdict name version; do
+  if [[ $verdict == keep ]]; then keep[$name]=1 keep["$name-$version"]=1; else drop[$name]=1; fi
+done < <(awk -v git="$keep_git" '
   function kept() { return src == "\"registry+https://github.com/rust-lang/crates.io-index\"" || (git == "true" && src ~ /^"git\+/) }
-  function out() { if (n != "") print (kept() ? "keep " : "drop ") n }
-  /^\[\[package\]\]/ { out(); n = ""; src = "" }
+  function out() { if (n != "") print (kept() ? "keep" : "drop"), n, v }
+  /^\[\[/ { out(); n = src = v = "" }
   /^name = / { n = $3; gsub(/"/, "", n) }
+  /^version = / { v = $3; gsub(/"/, "", v) }
   /^source = / { src = $3 }
   END { out() }' "$lock")
-alternation() { awk '{ print; t = $0; gsub(/-/, "_", t); if (t != $0) print t }' | sort -u | paste -sd '|' -; }
-keep=$(sed -n 's/^keep //p' <<<"$pkgs" | alternation)
-drop=$(sed -n 's/^drop //p' <<<"$pkgs" | alternation)
-hash='-[0-9a-f]{16}'
-# Where the sources of a crate that stays live, as its dep-info names them.
-sources='/registry/src/index\\.crates\\.io-'
-[[ $keep_git != true ]] || sources+='|/git/checkouts/'
+
+read_origins() { # PROFILE: origin[<.d file>]=good|bad, from the first source each names
+  local source d re='/registry/src/index\.crates\.io-[0-9a-f]+/([^/]+)/'
+  origin=()
+  while IFS=$'\t' read -r d source; do
+    origin[$d]=bad
+    if [[ $source =~ $re && -n ${keep[${BASH_REMATCH[1]}]:-} ]]; then origin[$d]=good; fi
+    if [[ $keep_git == true && $source == */git/checkouts/* ]]; then origin[$d]=good; fi
+  done < <(find "$1" -mindepth 2 -maxdepth 5 -type f -name '*.d' -exec awk 'FNR == 1 { print FILENAME "\t" $2; nextfile }' {} +)
+}
+all_good() { # FILE...: at least one, and every one names a kept source
+  local d
+  [[ -e $1 ]] || return 1
+  for d in "$@"; do [[ ${origin[$d]:-} == good ]] || return 1; done
+}
+kept_script_run() { # PACKAGE FINGERPRINT_DIR: a build script's run, of a name only kept packages have
+  [[ -n ${keep[$1]:-} && -z ${drop[$1]:-} ]] && compgen -G "$2/run-build-script-*" >/dev/null
+}
+kept_unit() { # PROFILE PACKAGE HASH: a .fingerprint/ or build/ entry of the older layout
+  local lib d dep_info=("$1/build/$2-$3"/*.d)
+  if [[ ! -e ${dep_info[0]} ]]; then
+    dep_info=()
+    for lib in "$1/.fingerprint/$2-$3"/lib-*; do # a library can be renamed: md-5 builds libmd5
+      lib=${lib##*/lib-} d=$1/deps/${lib%.json}-$3.d
+      [[ ! -e $d ]] || dep_info+=("$d")
+    done
+  fi
+  if ((${#dep_info[@]})); then all_good "${dep_info[@]}"; else kept_script_run "$2" "$1/.fingerprint/$2-$3"; fi
+}
+strip_profile() { # PROFILE
+  local e unit base stem
+  read_origins "$1"
+  # Judged before anything goes: an entry's proof can lie in another directory.
+  local gone=()
+  for e in "$1"/deps/* "$1"/deps/.[!.]*; do
+    base=${e##*/} stem=${base%%.*}
+    case $base in *.rlib | *.rmeta | *.so | *.dylib | *.a) stem=${stem#lib} ;; esac # `c` writes libc-<hash>.rlib
+    all_good "$1/deps/$stem.d" || gone+=("$e")
+  done
+  for e in "$1"/.fingerprint/* "$1"/.fingerprint/.[!.]* "$1"/build/* "$1"/build/.[!.]*; do
+    base=${e##*/}
+    if [[ $base =~ ^(.+)-([0-9a-f]{16})$ ]]; then
+      kept_unit "$1" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" || gone+=("$e")
+    elif [[ $e == "$1"/build/* && -d $e && ! -L $e ]]; then # the newer layout: build/<package>/<hash>/
+      for unit in "$e"/* "$e"/.[!.]*; do
+        # A script's run can hold .d files of C code: only a unit that is none is judged by them.
+        if compgen -G "$unit/fingerprint/run-build-script-*" >/dev/null; then
+          kept_script_run "$base" "$unit/fingerprint" || gone+=("$unit")
+        else
+          all_good "$unit"/out/*.d || gone+=("$unit")
+        fi
+      done
+    else
+      gone+=("$e")
+    fi
+  done
+  ((${#gone[@]} == 0)) || printf '%s\0' "${gone[@]}" | xargs -0 rm -rf --
+  [[ ! -d $1/build ]] || find "$1/build" -mindepth 1 -maxdepth 1 -type d -empty -delete
+}
 
 prune_others() { # DIR: remove what under DIR is neither a profile nor an ancestor of one
   local e
@@ -73,49 +131,7 @@ for dir in "$@"; do
   while IFS= read -r profile; do
     [[ -n $profile ]] || continue
     find "$profile" -mindepth 1 -maxdepth 1 ! -name deps ! -name build ! -name .fingerprint -exec rm -rf -- {} +
-    # A crates.io crate's renamed library (md-5 builds libmd5): .fingerprint/<pkg>-<hash>/lib-<name>,
-    # or build/<pkg>/<hash>/fingerprint/lib-<name> in the newer layout.
-    libs=
-    if [[ -n $keep ]]; then
-      libs=$(find "$profile" -mindepth 3 -maxdepth 4 -regextype posix-extended \
-        -regex ".*/(\.fingerprint/($keep)$hash|build/($keep)/[0-9a-f]{16}/fingerprint)/lib-[A-Za-z0-9_]+" -printf '%f\n' \
-        | sed 's/^lib-//' | sort -u | paste -sd '|' -)
-    fi
-    allowed=$keep${libs:+|$libs}
-    # Units whose dep-info says their first source is a kept crate's: a workspace crate can share its
-    # name with a crates.io one (our `log` and theirs), and only this tells the two apart.
-    # Both layouts: deps/<name>-<hash>.d and build/<pkg>/<hash>/out/<name>-<hash>.d.
-    proven=$(find "$profile" -mindepth 2 -maxdepth 5 -name '*.d' -exec awk -v re="$sources" '
-      FNR == 1 { if ($2 ~ re && match(FILENAME, /-[0-9a-f]+\.d$/)) print substr(FILENAME, RSTART, RLENGTH - 2); nextfile }' {} + | sort -u)
-    for sub in deps build .fingerprint; do
-      [[ -d $profile/$sub ]] || continue
-      if [[ -n $allowed ]]; then
-        find "$profile/$sub" -mindepth 1 -maxdepth 1 -regextype posix-extended \
-          ! -regex ".*/(lib)?($allowed)($hash(\..*)?)?" -exec rm -rf -- {} +
-      else
-        find "$profile/$sub" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-      fi
-      # And by name, for a git or workspace package whose name a kept one covers: crate `c` writes
-      # deps/libc-<hash>.rlib, which crates.io `libc` would keep. The lib prefix only in deps/, where
-      # library files live; .fingerprint/libc-<hash> is crates.io libc's own.
-      if [[ -n $drop ]]; then
-        prefix=; [[ $sub == deps ]] && prefix='(lib)?'
-        find "$profile/$sub" -mindepth 1 -maxdepth 1 -regextype posix-extended \
-          -regex ".*/$prefix($drop)($hash(\..*)?)?" -print \
-          | { if [[ -n $proven ]]; then grep -vF -- "$proven" || true; else cat; fi; } \
-          | while IFS= read -r e; do
-              # build/<pkg>/ of the newer layout holds a directory per hash: judge each.
-              if [[ -n $proven && $sub == build && $e =~ /($drop)$ ]]; then
-                find "$e" -mindepth 1 -maxdepth 1 | while IFS= read -r unit; do
-                  grep -qxF -- "-${unit##*/}" <<<"$proven" || rm -rf -- "$unit"
-                done
-                rmdir -- "$e" 2>/dev/null || true # empty: none was a kept crate's
-              else
-                rm -rf -- "$e"
-              fi
-            done
-      fi
-    done
+    strip_profile "$profile"
   done <<<"$profiles"
   # Everything that is neither a profile nor on the way to one (nextest's and llvm-cov's reports,
   # docs, packages, our own files) goes, except cargo's two markers at the top.
@@ -130,7 +146,7 @@ if [[ $keep_git != true ]]; then
   rm -rf -- "$cargo_home/git"
   # Another registry's index and crate files (their sources): registry/{index,cache,src}/<host>-<hash>.
   for d in "$cargo_home"/registry/*/*; do
-    [[ ! -e $d || ${d##*/} == index.crates.io-* ]] || rm -rf -- "$d"
+    [[ ! -e $d || ${d##*/} =~ $crates_io ]] || rm -rf -- "$d"
   done
 fi
 
@@ -138,11 +154,13 @@ fi
 # No target directory (every build gate skipped): no build output to leak, nothing to check.
 ((${#dirs[@]})) || { echo "cache-strip-private: no target directory among: $*; only the registry is saved"; exit 0; }
 if [[ $keep_git == true ]]; then echo "cache-strip-private: git dependencies kept (KEEP_GIT_CRATES)"; exit 0; fi
+# The second lock: whatever is left may name neither a git checkout nor another registry's sources.
+leak='/git/checkouts/|/registry/src/(?!index\.crates\.io-[0-9a-f]+/)[^/\s]+/'
 status=0
-grep -rqF -- /git/checkouts/ "${dirs[@]}" || status=$?
+LC_ALL=C grep -raqP -- "$leak" "${dirs[@]}" || status=$?
 if ((status != 1)); then
-  echo "::error::cache-strip-private: files still name a git checkout, or a file could not be read; not saving:" >&2
-  grep -rlF -- /git/checkouts/ "${dirs[@]}" 2>&1 | head -n 5 >&2 || true
+  echo "::error::cache-strip-private: files still name a git checkout or another registry, or a file could not be read; not saving:" >&2
+  LC_ALL=C grep -ralP -- "$leak" "${dirs[@]}" 2>&1 | head -n 5 >&2 || true
   exit 1
 fi
 echo "cache-strip-private: kept $(du -sh "${dirs[@]}" 2>/dev/null | awk '{print $1}' | paste -sd ' ' -)"
