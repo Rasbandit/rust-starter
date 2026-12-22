@@ -638,6 +638,7 @@ fn f() {
     info!(url = "http://x", token_len = token.len(), "{{token}} (secret, password)");
     parse(token, '"', secret);
     info!(kind = kind_of(token), "x");
+    info!(has_cookie = cookie.is_some(), is_secret, "x");
     let x = "/* info!(password) */";
 }
 RS
