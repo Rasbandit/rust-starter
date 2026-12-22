@@ -481,7 +481,7 @@ rejects "must stay as rendered" guards; reset "$init"
 # A second job, that calls a workflow of the project's own: refused until the file is listed.
 wf=.github/workflows/rust-starter.yml
 own_job() { # the shape real projects use: main skips what the merged pull request tested
-  sed -i 's#^jobs:$#jobs:\n  tested:\n    uses: ./.github/workflows/already-tested.yml#; s#^  rust:$#&\n    needs: tested\n    if: ${{ !cancelled() \&\& needs.tested.outputs.tested != '"'true'"' }}#' $wf
+  sed -i "s#^jobs:\$#jobs:\n  tested:\n    uses: ./.github/workflows/already-tested.yml#; s#^  rust:\$#&\n    needs: tested\n    if: \${{ !cancelled() \\&\\& needs.tested.outputs.tested != 'true' }}#" $wf
 }
 listed() { printf '[files]\n"%s" = "main skips what the pull request tested"\n' $wf > guards.toml; }
 own_job; rejects "rust-starter.yml is template-owned and differs" guards
