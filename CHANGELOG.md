@@ -18,6 +18,7 @@
 - `require-checks.sh` says when GitHub offers no merge protection (a private repo on a free plan) instead of "already has a ruleset". `--status` only reports.
 - The lint hook also runs on SubagentStop. **Upgrade:** `.claude/settings.json` is yours, so copy the entry from the template.
 - Rules: work is done when CI is green on the last commit, not after a local run. New `docs/starter/ci.md`; new skill `test-database`.
+- `guards` lets a listed `rust-starter.yml` add jobs that call the project's own workflows. Its one call of the starter must stay in the same job, at the same commit, and still run.
 ### Faster CI and hooks
 - The tests run once per pull request. The new `test` job (it replaces `coverage`) runs `just cover`: nextest and the doctests in one instrumented build, then the coverage floor. `check` runs every other gate and builds no tests. `test` also runs on main.
 - `just cover` now runs the doctests too (`just cover-doc`), against the build it just made.
