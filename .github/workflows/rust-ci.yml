@@ -179,13 +179,13 @@ jobs:
       # Main only (pull requests cannot write the default branch's cache), and only a new key. The
       # stripper fails the job, so nothing is saved, if a public repo's cache would name a git dependency.
       - &cache-strip
-        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
         env:
-          KEEP_GIT_CRATES: ${{ github.event.repository.private }}
+          KEEP_GIT_CRATES: false
         run: .config/scripts/cache-strip-private.sh target
         working-directory: ${{ env.DIR }}
       - &cache-save
-        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
