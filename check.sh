@@ -482,9 +482,23 @@ for body in 'true' '@echo skipped' 'cargo clippy || true' '-cargo clippy' '# lat
   printf '\nlint:\n    %s\n' "$body" >> project.just
   rejects "recipe .lint. replaces" guards; reset "$init"
 done
+for body in 'cargo check' 'cargo clippy; true' 'cargo clippy || echo no'; do
+  printf '\nlint:\n    %s\n' "$body" >> justfile; rejects "recipe .lint. replaces" guards; reset "$init"
+done
+printf '\nlint: nop\nnop:\n    true\n' >> justfile; rejects "recipe .lint. replaces" guards; reset "$init"
+printf '\ncheck:\n    just typos\n' >> justfile; rejects "recipe .check. replaces" guards; reset "$init"
+printf '\ncover-doc features="":\n    true\n' >> justfile; rejects "recipe .cover-doc. replaces" guards; reset "$init"
+printf '\nexport SKIP_GATES := "lint,deny"\n' >> justfile; rejects "sets SKIP_GATES" guards; reset "$init"
 printf '\nlint:\n    true\n' >> justfile; rejects "recipe .lint. replaces" guards
 printf '[recipes]\nlint = "this repo has no Rust yet"\n' > guards.toml; guards || die "a listed recipe was refused"; reset "$init"
-printf '\ntest: fmt-check\ncover base="x" floor="1":\n    cargo nextest run -p config\n' >> project.just; guards || die "a real override was refused"; reset "$init"
+printf '\ntest: fmt-check\ncover base="x" floor="1":\n    cargo nextest run -p config\n' >> project.just; rejects "recipe .cover. replaces" guards
+printf '[recipes]\ntest = "formatting only, for now"\ncover = "one crate, the rest needs a server"\n' > guards.toml
+guards || die "listed overrides were refused"; reset "$init"
+printf '\ntest_features := "--features fast"\nmine: lint\n    true\n' >> justfile; guards || die "the project's own recipe or variable was refused"; reset "$init"
+rejects "cannot compare with origin/nowhere" guards origin/nowhere
+for line in "clippy.unwrap_used = 'allow'" 'clippy.unwrap_used = { priority = 1, level = "allow" }' 'clippy.unwrap_used.level = "allow"'; do
+  echo "$line" >> lints.toml; rejects "new clippy.unwrap_used = \"allow\" needs a reason" guards "$init"; reset "$init"
+done
 echo 'clippy.unwrap_used = "allow"' >> lints.toml
 rejects "new clippy.unwrap_used = \"allow\" needs a reason" guards "$init"
 sed -i 's/^clippy.unwrap_used.*/& # 12/' lints.toml; rejects "needs a reason" guards "$init"
@@ -497,7 +511,12 @@ sed -i '/unwrap_used/s/$/ # 3/' lints.toml; guards HEAD || die "a debt count tha
 sed -i '/^clippy.string_slice/d' .config/lints.toml && commit "feat: older starter"; older=$(git rev-parse HEAD); git checkout -q "$init" -- .config
 echo 'clippy.string_slice = "allow" # 4' >> lints.toml; guards "$older" || die "debt for a lint the update brought was refused"
 rejects "needs a reason" guards "$init"; reset "$init"
+# main paid debt off after this branch left it: that is not this branch's debt growing.
+echo 'clippy.unwrap_used = "allow" # 5' >> lints.toml; commit "feat: debt"; left=$(git rev-parse HEAD)
+sed -i 's/ # 5$/ # 2/' lints.toml; commit "fix: debt"; moved=$(git rev-parse HEAD); reset "$left"; commit "feat: branch"
+guards "$moved" || die "a base that moved on was read as this branch's debt growing"; reset "$init"
 printf '\n[advisories]\nignore = ["RUSTSEC-2021-0003"]\n' >> deny.toml; rejects "ignore of RUSTSEC-2021-0003 needs a reason" guards "$init"
+rejects 'add: yanked = "deny"' guards "$init"; sed -i 's/^\[advisories\]$/&\nyanked = "deny"/' deny.toml
 sed -i 's/^ignore = .*/ignore = [{ id = "RUSTSEC-2021-0003", reason = "we never call that function" }]/' deny.toml
 guards "$init" || die "an ignore with a reason was refused"; reset "$init"
 # The job: the commit it renders must be on the starter's main branch.
@@ -510,6 +529,8 @@ uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$side" "
   first=$(git rev-parse HEAD)
   guard_job() { env STARTER="$side" ANY_COMMIT="$1" BASE="" bash --noprofile --norc -eo pipefail -c "$gstep"; }
   guard_job true || die "the guards job refused a fresh project"
+  # copier quotes a commit id that is all digits.
+  sed -i -E "s/^_commit: (.*)/_commit: '\1'/" .copier-answers.yml; guard_job true || die "the guards job refused a quoted _commit"; reset "$first"
   echo '# mine' >> .config/jscpd.json; rejects "jscpd.json is template-owned" guard_job true; reset "$first"
   sed -i 's/^_commit: .*/_commit: 0123456789/' .copier-answers.yml; rejects "the starter has no commit" guard_job true
   sed -i 's/^_commit: .*/_commit: --help/' .copier-answers.yml; rejects "has no _commit" guard_job true; reset "$first"
@@ -520,7 +541,7 @@ uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$side" "
   sed -i "s/^_commit: .*/_commit: $off/" .copier-answers.yml
   rejects "is not on the starter's main branch" guard_job false
 )
-echo "ok: template-owned files, dead gates, unexplained allows and ignores, and rising debt fail; a reason in guards.toml lets one pass"
+echo "ok: template-owned files, replaced gates, unexplained allows and ignores, and rising debt fail; a reason in guards.toml lets one pass"
 
 echo "== retired template paths: copier update would delete them, even a project's own ci.yml"
 outputs() { git -C "$here" ls-tree -r --name-only "$1" -- template | sed -e 's#^template/##' -e 's#\.jinja$##' | sort -u; }

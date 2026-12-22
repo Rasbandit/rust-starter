@@ -36,7 +36,7 @@ Template-owned: `copier update` overwrites this file. Project rules go in `AGENT
 - Warnings are errors. Do not loosen a lint or a gate, and do not edit template-owned files (`.config/`, `docs/starter/`, `.claude/hooks/`), or weaken `lefthook.yml` or `justfile` recipes; ask first.
 - Work is done when CI is green on the pull request's last commit: say which commit. A full local run proves nothing about it. While you work, run what your change touches (`just lint`, one crate's tests); `just check` runs every gate but coverage, `msrv`, `secrets`, `commits` and `hadolint`. The hook that runs when you or a subagent stop lints the crates you changed; it lets you stop on a second try, so a red lint there is still yours to fix.
 - Changed lines need tests: `just cover` fails below the coverage floor on the lines this branch changed.
-- CI's `guards` job fails on a changed template-owned file, a gate that cannot fail, a new `allow` or advisory ignore with no reason, and debt that grew. What must differ goes in `guards.toml` with the reason. How CI works and where it runs: [`ci.md`](ci.md).
+- CI's `guards` job fails on a changed template-owned file, a gate your own recipe replaces, a new `allow` or advisory ignore with no reason, and debt that grew. What must differ goes in `guards.toml` with the reason. How CI works and where it runs: [`ci.md`](ci.md).
 - A library crate has a row in `docs/shared-modules.md` (`just modules`).
 - Every crate has `[lints] workspace = true` (`just lints-check` fails otherwise).
 - When a correction repeats, use the `promote-pattern` skill.

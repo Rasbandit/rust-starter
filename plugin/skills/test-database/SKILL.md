@@ -25,7 +25,7 @@ Examples use Postgres and `sqlx`; the rules hold for any server.
    ```
    Each test calls it, then migrates its own database.
 3. **A missing server fails the test; it never skips.** A skipped test looks green. Keep these tests behind the feature, so `cargo test` works without a server, and set `test_features` in `justfile` to what works everywhere. A `test-db` recipe starts a throwaway server (`docker run --rm`, a port the system picks, `fsync=off`) and runs them.
-4. **CI must run them**: override `cover` in `justfile` so its `cargo llvm-cov nextest` runs with `--features db-tests` against that server. Otherwise the coverage floor counts every query as untested.
+4. **CI must run them**: override `cover` in `justfile` so its `cargo llvm-cov nextest` runs with `--features db-tests` against that server. Otherwise the coverage floor counts every query as untested. List `cover` in `guards.toml`, with the reason.
 5. **Migrations only go forward.** Never edit one that is on main: databases that ran it refuse to start on the changed checksum. During a deploy the old program runs against the new schema, so add first, and remove in a later release.
 6. **Limits in the pool**: `statement_timeout`, `lock_timeout` and a cap on connections, from `crates/config`.
 7. Prove it: run the tests twice at once on one server. Both runs pass.

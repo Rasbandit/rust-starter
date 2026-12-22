@@ -30,7 +30,7 @@ Claude Code skills (`new-module`, `test-database`, `promote-pattern`, `project-k
 | Secrets in commits | gitleaks, on commit and in CI | lefthook / `just secrets` |
 | Commit subject: conventional, at most 50 chars | `.config/scripts/commit-msg.sh`, on commit and in CI | `just commits BASE HEAD` |
 | Minimum Rust version (`rust-version`) builds | rustup + cargo | `just msrv` |
-| A project did not loosen what checks it: template-owned files, dead gates, unexplained allows and ignores, rising debt (`guards.toml` lists exceptions) | `.config/scripts/guards-check.py`, from a render of the starter | CI's `guards` job |
+| A project did not loosen what checks it: template-owned files, replaced gates, unexplained allows and ignores, rising debt (`guards.toml` lists exceptions) | `.config/scripts/guards-check.py`, from a render of the starter | CI's `guards` job |
 | New security advisories, daily | cargo-deny | `just deny advisories` (CI: `rust-starter-advisories.yml`) |
 | Fuzzing: no input crashes a target | cargo-fuzz (nightly) | `just fuzz` (CI: nightly) |
 | Mutation testing: tests catch every mutant | cargo-mutants | `just mutants` (CI: nightly) |

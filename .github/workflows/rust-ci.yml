@@ -66,7 +66,8 @@ env:
 jobs:
   # `runs-on`: with no runner set, a private repo stops here. format() with a missing argument ({9})
   # is an error that GitHub shows as the run's message, and the job never gets a machine (tried 2026-12-22;
-  # fromJSON of invalid text fails too, but hides the message). No event payload counts as private.
+  # fromJSON of invalid text fails too, but hides the message). `schedule` events carry the repository too, with
+  # `private`; were it ever missing, the repo counts as private: a failed run is free, a machine may not be.
   #
   # Every job starts at once: no job waits for another. Each decides in its first step whether the
   # pull request can change what it checks (scope), and takes its runner from an expression.
@@ -332,7 +333,7 @@ jobs:
           BASE: ${{ !inputs.self-test && github.base_ref && format('origin/{0}', github.base_ref) || '' }}
         run: |
           stop() { echo "::error::$*"; exit 1; }
-          commit=$(sed -nE 's/^_commit: *([A-Za-z0-9][A-Za-z0-9._-]*)$/\1/p' .copier-answers.yml)
+          commit=$(sed -nE "s/^_commit: *'?([A-Za-z0-9][A-Za-z0-9._-]*)'?\$/\1/p" .copier-answers.yml) # quoted when all digits
           [[ -n $commit ]] || stop "guards: .copier-answers.yml has no _commit"
           tmp=$(mktemp -d)
           git clone -q "$STARTER" "$tmp/starter"

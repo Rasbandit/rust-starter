@@ -2,6 +2,6 @@
 # starter; list here what may differ, each with the reason. Anyone reviewing reads this file first.
 #
 # [files]    template-owned files that must differ here
-# ".github/workflows/rust-starter.yml" = "passes the key of our private dependency"
-# [recipes]  gates your own recipe replaces with one that cannot fail
-# typos = "this repo holds only translations, which it cannot read"
+# ".github/workflows/rust-starter.yml" = "raises coverage-floor to 90"
+# [recipes]  gates your own recipe replaces: say what yours still checks
+# test = "runs crate by crate, so features do not unify"

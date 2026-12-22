@@ -9,6 +9,8 @@ Template-owned. The jobs live in the starter, at the commit this project was ren
 | `rust-starter-advisories.yml` | daily | new security advisories and yanked versions in `Cargo.lock` |
 | `rust-starter-nightly.yml` (optional) | nightly | `fuzz`, `mutants` |
 
+In a public repo GitHub turns the last two off after 60 days with no activity; turn them on again in the Actions tab.
+
 **Work is done when these are green on the pull request's last commit**, not when `just check` passed on your machine.
 
 ## Where it runs: `RUNNER_HEAVY` and `RUNNER_LIGHT`
@@ -22,7 +24,7 @@ Two repository variables hold runner labels as JSON. `just setup-repo` sets them
 - Your own machine: `["self-hosted","heavy"]`. GitHub's: `"ubuntu-latest"`, with the quotes.
 - **Not set, on a public repo:** `ubuntu-latest`, which is free there.
 - **Not set, on a private repo:** the run fails at once and names the variable. No machine starts, so nothing is billed. To pay for GitHub's minutes, say so: set `"ubuntu-latest"`.
-- A pull request from a fork always runs on `ubuntu-latest`, never on your machine.
+- A pull request from a fork always runs on `ubuntu-latest`, never on your machine. A private repo runs none unless you turn that on in its settings, and then pays for them.
 - Use the same expression in your own workflows; copy `runs-on` from the starter's `rust-ci.yml`.
 
 On your own machine, jobs use the tools it has and download the missing ones. If it has a command `sr-target`, that must link `./target` to a directory that outlives the job and give unchanged files their old time; without it each job builds from nothing. GitHub's cache is used there only for the fuzz corpus.
@@ -33,14 +35,17 @@ GitHub can require green checks on public repos and on paid plans; `.config/scri
 ## `guards`: a pull request cannot quietly loosen its own checks
 The job renders the starter at `_commit` (`.copier-answers.yml`) and fails when:
 - a template-owned file differs. Change it in the starter, or put the setting in your own file (`lints.toml`, `deny.toml`, `justfile`, `lefthook.yml`);
-- your recipe replaces a gate with one that cannot fail;
+- your own recipe replaces a gate, or the `justfile` sets `SKIP_GATES`;
 - `lints.toml` has a new `allow`, or `deny.toml` a new advisory ignore, with no reason;
+- `deny.toml` has its own `[advisories]` table without `yanked = "deny"`;
 - a debt count in `lints.toml` rose.
 
-When a file must differ, or a gate really does not apply, say why in `guards.toml`.
+When a file or a gate must differ, say why in `guards.toml`.
+
+What it does not see, so a reviewer must look: whether a reason is true, and changes to `clippy.toml`, the rest of `deny.toml`, `lefthook.yml`, or a variable such as `test_features`. A pull request that changes `rust-starter.yml` can also stop the job from running: **no `guards` check on a pull request counts as red.**
 
 ## A private git dependency
-Set the repository variable `PRIVATE_GIT_URL` (`https://github.com/<owner>/<repo>`) and the secret `PRIVATE_GIT_KEY` (a read-only deploy key) for the scheduled workflows. `rust-starter.yml` takes the same two as `private_git_url` and `private_git_key`; add them there and list the file in `guards.toml`. Dependabot's pull requests read Dependabot secrets, not Actions secrets: store the key there too.
+Set the repository variable `PRIVATE_GIT_URL` (`https://github.com/<owner>/<repo>`) and the secret `PRIVATE_GIT_KEY` (a read-only deploy key). All three workflows read them. Dependabot's pull requests read Dependabot secrets, not Actions secrets: store the key there too.
 
 ## Docs-only pull requests
 A pull request that changes only `*.md`, `docs/` and `LICENSE` builds nothing. If a test or `include_str!` reads one of those files, narrow the `docs-only` input in `rust-starter.yml`, or a change to it goes in untested.

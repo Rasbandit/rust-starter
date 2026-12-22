@@ -4,8 +4,9 @@ project's own `_commit`, never from the project's copy, so a pull request cannot
 Usage: guards-check.py PROJECT RENDER [BASE]
 BASE is the git ref a pull request goes into; without it only the first two are checked:
 - a template-owned file differs from the render
-- a gate's recipe was replaced by one that cannot fail
+- a gate's recipe was replaced, or SKIP_GATES turns gates off
 - a new `allow` in lints.toml, or a new advisory ignore in deny.toml, has no reason
+- deny.toml's own [advisories] table stopped refusing yanked versions
 - a debt count in lints.toml rose
 guards.toml (project-owned) lists what may differ, each with a reason. Standard library only.
 """
@@ -21,10 +22,6 @@ OWNED = [".config/**/*", "docs/starter/*", ".claude/hooks/*", ".github/workflows
 PROJECT_OWNED = {".config/nextest.toml"}
 MAY_BE_DELETED = {".github/workflows/rust-starter-nightly.yml"}  # the `nightly` question
 USES = re.compile(r"^\s*uses:.*$", re.M)
-CANNOT_FAIL = re.compile(r"^(true|:|exit( 0)?|(echo|printf)\b[^;&|]*)$|\|\|\s*(true|:|exit 0)$")
-ALLOW = re.compile(
-    r'^([a-z][\w.-]*)\s*=\s*(?:"allow"|\{[^}]*level\s*=\s*"allow"[^}]*\})\s*(?:#\s*(.*?))?\s*$', re.M
-)
 
 
 def main(project, render, base):
@@ -40,8 +37,15 @@ def main(project, render, base):
     files = guards.get("files", {})
     recipes = guards.get("recipes", {})
     problems += template_files(project, render, files)
-    problems += dead_gates(project, render, recipes)
+    problems += replaced_gates(project, render, recipes)
     if base:
+        # Where the branch left it: the base may have moved on since this run's merge commit.
+        fork = subprocess.run(
+            ["git", "-C", project, "merge-base", base, "HEAD"], capture_output=True, text=True, check=False
+        )
+        if fork.returncode != 0:
+            sys.exit(f"guards: cannot compare with {base}: {fork.stderr.strip() or 'no common commit'}")
+        base = fork.stdout.strip()
         problems += new_allows(project, render, base)
         problems += new_ignores(project, base)
     for problem in problems:
@@ -56,7 +60,7 @@ def read(path):
 def at(project, ref, path):
     """The file at a git ref, or None."""
     out = subprocess.run(
-        ["git", "-C", project, "show", f"{ref}:{path}"], capture_output=True, text=True, check=False
+        ["git", "-C", project, "show", f"{ref}:./{path}"], capture_output=True, text=True, check=False
     )
     return out.stdout if out.returncode == 0 else None
 
@@ -87,43 +91,55 @@ def template_files(project, render, listed):
             )
 
 
-def dead_gates(project, render, listed):
-    loop = re.search(r"^\s*for gate in ([\w -]+); do", read(render / ".config/starter.just"), re.M)
-    dump = subprocess.run(
+def dump(project):
+    """What `just` makes of the project's justfile, with its imports; it runs nothing."""
+    return subprocess.run(
         ["just", "--justfile", project / "justfile", "--dump", "--dump-format", "json"],
         capture_output=True, text=True, check=False,
     )
-    if dump.returncode != 0:
-        yield f"justfile cannot be read: {dump.stderr.strip()}"
+
+
+def replaced_gates(project, render, listed):
+    out = dump(project)
+    if out.returncode != 0:
+        yield f"justfile cannot be read: {out.stderr.strip()}"
         return
-    recipes = json.loads(dump.stdout)["recipes"]
-    for gate in ["check", "cover", "msrv", *loop[1].split()]:
+    ours, theirs = json.loads(out.stdout), json.loads(dump(render).stdout)["recipes"]
+    if "SKIP_GATES" in ours["assignments"]:
+        yield "justfile sets SKIP_GATES, which turns gates off in CI too; remove it"
+    loop = re.search(r"^\s*for gate in ([\w -]+); do", read(render / ".config/starter.just"), re.M)
+    for gate in ["check", "cover", "cover-doc", "msrv", "_also", *loop[1].split()]:
+        recipe = ours["recipes"].get(gate)
         if gate in listed:
             continue
-        recipe = recipes.get(gate)
         if recipe is None:
             yield f"the recipe `{gate}` is gone; import '.config/starter.just' in justfile"
-        elif not recipe["dependencies"] and all(map(cannot_fail, recipe["body"])):
+        elif any(recipe[part] != theirs[gate][part] for part in ("body", "dependencies", "parameters")):
             yield (
-                f"your recipe `{gate}` replaces the starter's gate with one that cannot fail. Remove "
-                f'it, or add to guards.toml, under [recipes]: {gate} = "<why>"'
+                f"your recipe `{gate}` replaces the starter's gate. Remove it, or say why in "
+                f'guards.toml, under [recipes]: {gate} = "<why>"'
             )
 
 
-def cannot_fail(line):
-    text = "".join(part if isinstance(part, str) else "X" for part in line).strip()
-    if text.startswith(("#", "set -")) or not text:
-        return True
-    return text.lstrip("@").startswith("-") or bool(CANNOT_FAIL.search(text.lstrip("@").strip()))
+def allows(text):
+    """The lints a lints.toml turns off, each with its comment. lints.sh takes one entry per line."""
+    found = {}
+    for line in text.splitlines():
+        if re.match("[a-z]", line):
+            for tool, lints in tomllib.loads(line).items():
+                for lint, level in lints.items():
+                    if (level.get("level") if isinstance(level, dict) else level) == "allow":
+                        found[f"{tool}.{lint}"] = line.partition("#")[2].strip()
+    return found
 
 
 def new_allows(project, render, base):
     before = at(project, base, "lints.toml")
     if before is None:  # the pull request that adopts the starter
         return
-    old = dict(ALLOW.findall(before))
+    old = allows(before)
     known = at(project, base, ".config/lints.toml") or ""
-    for lint, note in ALLOW.findall(read(project / "lints.toml") or ""):
+    for lint, note in allows(read(project / "lints.toml") or "").items():
         count = re.match(r"\d+", note)
         if lint in old:
             was = re.match(r"\d+", old[lint])
@@ -142,15 +158,19 @@ def new_ignores(project, base):
     before = at(project, base, "deny.toml")
     if before is None:
         return
-    old = {ignored(entry)[0] for entry in ignores(before)}
-    for entry in ignores(read(project / "deny.toml") or ""):
+    had, has = advisories(before), advisories(read(project / "deny.toml") or "")
+    # The table replaces the starter's, so an ignore alone would let yanked versions in.
+    if has and has.get("yanked") != "deny" and (not had or had.get("yanked") == "deny"):
+        yield 'deny.toml: [advisories] replaces the starter\'s table, so add: yanked = "deny"'
+    old = {ignored(entry)[0] for entry in had.get("ignore", [])}
+    for entry in has.get("ignore", []):
         name, reason = ignored(entry)
         if name not in old and not has_reason(reason):
             yield f'deny.toml: the new ignore of {name} needs a reason: {{ id = "{name}", reason = "<why>" }}'
 
 
-def ignores(text):
-    return tomllib.loads(text).get("advisories", {}).get("ignore", [])
+def advisories(text):
+    return tomllib.loads(text).get("advisories", {})
 
 
 def ignored(entry):
