@@ -1,5 +1,5 @@
 [toolchain]
 # Pinned, so a new Rust release, with new clippy lints, arrives as Dependabot's pull request and not
 # as a red main branch.
-channel = "1.100.0"
+channel = "1.100.1"
 components = ["rustfmt", "clippy", "llvm-tools"]

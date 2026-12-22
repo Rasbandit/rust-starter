@@ -848,6 +848,42 @@ uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo -d docker
   rejects "API_TOKN is set for the container but" just docker-check; undo
   sed -i '/^\.env$/d' .gitignore
   rejects "must ignore .env" just docker-check; undo
+  # Dependabot moves the toolchain and the images in separate pull requests.
+  sed -i 's/^channel = .*/channel = "1.99.0"/' rust-toolchain.toml
+  rejects "rust-toolchain.toml pins Rust 1.99.0, the Dockerfile builds with" just docker-check; undo
+  sed -i -E 's/^(FROM rust:[0-9.]+)[^@]*/\1-slim-bookworm/' Dockerfile
+  rejects "is built on Debian 12 and runs on Debian 13" just docker-check; undo
+  sed -i -E 's/^FROM gcr.io[^ ]*/FROM debian:bookworm-slim/' Dockerfile
+  rejects "is built on Debian 13 and runs on Debian 12" just docker-check; undo
+  sed -i -E 's/^FROM gcr.io[^ ]*/FROM debian:trixie-slim/' Dockerfile
+  just docker-check; undo
+  # Another builder or runtime is the project's own choice: nothing to compare.
+  sed -i -E 's/^FROM rust:[^ ]*/FROM example.com\/builder:1/; s/^FROM gcr.io[^ ]*/FROM scratch/' Dockerfile
+  just docker-check; undo
+  # The same drift written another way is still caught; a setup with nothing to compare still passes.
+  versions() { # versions WANT CHANNEL-LINE BUILDER RUNTIME: WANT is pass or the message, - keeps a line
+    [[ $2 == - ]] || sed -i "s|^channel = .*|$2|" rust-toolchain.toml
+    [[ $3 == - ]] || sed -i -E "s|^FROM rust:.*|$3 AS chef|" Dockerfile
+    [[ $4 == - ]] || sed -i -E "s|^FROM gcr.io.*|FROM $4|" Dockerfile
+    if [[ $1 == pass ]]; then just docker-check || die "docker-check refused: $*"; else rejects "$1" just docker-check; fi
+    undo
+  }
+  now=$(sed -nE 's/^channel = "(.*)"$/\1/p' rust-toolchain.toml)
+  for line in "channel = '1.99.0'" 'channel="1.99.0"' 'channel = "1.99.0" # why' 'channel = "1.99"'; do versions "pins Rust 1.99" "$line" - -; done
+  versions 'has no channel = "1.2.3"' '' - -
+  for from in 'FROM rust:1.99.0' 'FROM rust:1.99-slim-trixie' 'FROM rust:1.99.0-alpine3.22' 'from rust:1.99.0-slim-trixie' \
+    "FROM --platform=\$BUILDPLATFORM docker.io/library/rust:1.99.0-trixie" "ARG RUST=1.99.0\nFROM rust:\${RUST}-slim-trixie" \
+    "FROM rust:\${RUST:-1.99.0}-slim-trixie" "FROM rust:$now-slim-trixie AS first\nFROM rust:1.99.0-slim-trixie"; do
+    versions "the Dockerfile builds with 1.99" - "$from" -
+  done
+  versions "names no version" - 'FROM rust:slim-trixie' -
+  for runtime in debian:12-slim gcr.io/distroless/cc-debian12; do versions "runs on Debian 12" - - "$runtime"; done
+  versions pass 'channel = "stable"' - -
+  versions pass 'channel = "nightly-2026-12-01"' 'FROM rustlang/rust:nightly-slim' -
+  for from in "FROM rust:$now" "FROM rust:$now-slim" "FROM rust:${now%.*}-slim-trixie" "ARG RUST=$now\nFROM rust:\$RUST-slim-trixie"; do versions pass - "$from" -; done
+  versions pass - "FROM rust:$now-alpine" gcr.io/distroless/static-debian13:nonroot
+  versions pass - "FROM rust:$now-alpine" debian:trixie-slim
+  for runtime in gcr.io/distroless/static-debian12:nonroot debian:stable-slim debian:13-slim; do versions pass - - "$runtime"; done
   echo 'STALE=1' >> .env.example && sed -i "s/^    init: true\$/    init: true # \${STALE}/" compose.yaml
   rejects "compose.yaml never uses" just docker-check; undo
   sed -i "s/^    image: .*/&\n    labels: { note: \"see #1 \${TEAM}\" }/" compose.yaml

@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+### Container files
+- `just docker-check` also fails when the Dockerfile's Rust image is not the version in `rust-toolchain.toml`, or the builder and the runtime are different Debian releases. **Upgrade:** it checks your own `Dockerfile` after `copier update`; put both versions in one pull request.
+- New projects: Rust 1.100.1, and cargo-chef comes as its release binary, checked by hash, instead of being compiled in every build without a cache. To take it, copy the `chef` stage from the template's `Dockerfile`.
+- New projects: `.dockerignore` also refuses a `.env` inside `crates/` and `.cargo/credentials*`. To take it, copy those two lines.
 ### Fixes from the template audit
 - Seven new lints, errors in every project: `let_underscore_must_use`, `unused_result_ok`, `map_err_ignore`, `string_slice`, `unreachable`, `print_stdout`, `print_stderr`. **Expect hits after `copier update`:** run `just debt`, then pay them off. Add `allow-print-in-tests = true` to your `clippy.toml`.
 - `crates/invariant` (new projects; in an older one copy the folder from `template/` and add its row to `docs/shared-modules.md`): `must`, `item`, `item_mut` and `fit` stop the program when a value only a bug could make missing is missing. The rules say when to use it, when to return an error and when to handle the `None`.

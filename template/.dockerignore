@@ -6,3 +6,6 @@
 !crates
 !.cargo
 **/target
+# Inside the folders above too: a stray one would stay in the build's layers and its cache.
+**/.env
+.cargo/credentials*
