@@ -477,7 +477,41 @@ printf '[files]\n".github/workflows/rust-starter.yml" = "passes our own inputs"\
 sed -i 's/^    with:$/&\n      coverage-floor: 90/' .github/workflows/rust-starter.yml
 guards || die "a listed workflow with its own inputs was refused"
 sed -i -E 's/@[0-9a-f]{40}/@0123456789012345678901234567890123456789/' .github/workflows/rust-starter.yml
-rejects "line must stay" guards; reset "$init"
+rejects "must stay as rendered" guards; reset "$init"
+# A second job, that calls a workflow of the project's own: refused until the file is listed.
+wf=.github/workflows/rust-starter.yml
+own_job() { # the shape real projects use: main skips what the merged pull request tested
+  sed -i "s#^jobs:\$#jobs:\n  tested:\n    uses: ./.github/workflows/already-tested.yml#; s#^  rust:\$#&\n    needs: tested\n    if: \${{ !cancelled() \\&\\& needs.tested.outputs.tested != 'true' }}#" $wf
+}
+listed() { printf '[files]\n"%s" = "main skips what the pull request tested"\n' $wf > guards.toml; }
+own_job; rejects "rust-starter.yml is template-owned and differs" guards
+listed; guards || die "a listed workflow with a job of the project's own was refused"
+commit "feat: own job"; owned=$(git rev-parse HEAD)
+loosened() { # loosened WHY SED: the edit fails although the file is listed
+  sed -i -E "$2" $wf; git diff --quiet && die "this edit changed nothing: $2"
+  rejects "$1" guards; reset "$owned"
+}
+for cond in 'always()' "\${{ github.event.pull_request.draft == false }}" "needs.tested.outputs.tested != 'true'"; do
+  sed -i "s@^    if: .*@    if: $cond@" $wf
+  guards || die "a condition that depends on the run was refused: $cond"
+  git diff --quiet && die "this edit changed nothing: $cond"; reset "$owned"
+done
+pin='uses: Rasbandit/rust-starter/.github/workflows/rust-ci.yml@'
+loosened "must stay as rendered" "s|^    $pin|    # $pin|"
+loosened "must stay as rendered" "s|^    $pin.*|    uses: ./.github/workflows/rust-ci.yml|"
+loosened "must stay as rendered" "s|^    ($pin).*|    \\1main|"
+loosened "must stay as rendered" "s|^    ($pin.*)|    \\1\\n  again:\\n    \\1|"
+loosened "must stay as rendered" "s|^    ($pin).*|&\\n  again:\\n    \\1main|"
+loosened "must stay as rendered" "s|^    ($pin.*)|    uses: ./.github/workflows/mine.yml\\n    # \\1\\n  unused:\\n    if: false\\n    \\1|"
+loosened "may never run" 's@^    if: .*@    if: false@'
+loosened "may never run" "s@^    if: .*@    if: \${{ 1 == 2 }}@"
+loosened "may never run" "s@^    if: .*@    if: \${{ false \\&\\& needs.tested.outputs.tested }}@"
+loosened "job .tested. has a condition" 's@^  tested:$@&\n    if: false@'
+loosened "must still run on pull_request" 's@^  pull_request:$@  workflow_dispatch:@'
+loosened "must still run on pull_request" 's@^  pull_request:$@&\n    branches: [none]@'
+loosened "cannot be read as a workflow" 's@^jobs:$@jobs: [@'
+reset "$init"
+echo "ok: a listed workflow may add its own jobs; its one call of the starter stays, pinned, and runs"
 for body in 'true' '@echo skipped' 'cargo clippy || true' '-cargo clippy' '# later' $'#!/bin/sh\n    set -e\n    exit 0'; do
   printf '\nlint:\n    %s\n' "$body" >> project.just
   rejects "recipe .lint. replaces" guards; reset "$init"

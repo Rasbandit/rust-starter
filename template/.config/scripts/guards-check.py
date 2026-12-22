@@ -1,3 +1,7 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pyyaml==6.0.3"]
+# ///
 """Did this project loosen what checks it? CI runs this from a fresh render of the starter at the
 project's own `_commit`, never from the project's copy, so a pull request cannot edit the judge.
 
@@ -8,7 +12,8 @@ BASE is the git ref a pull request goes into; without it only the first two are 
 - a new `allow` in lints.toml, or a new advisory ignore in deny.toml, has no reason
 - deny.toml's own [advisories] table stopped refusing yanked versions
 - a debt count in lints.toml rose
-guards.toml (project-owned) lists what may differ, each with a reason. Standard library only.
+guards.toml (project-owned) lists what may differ, each with a reason. A
+listed workflow still calls the starter's jobs, at the same commit, when the template would.
 """
 
 import json
@@ -18,12 +23,13 @@ import sys
 import tomllib
 from pathlib import Path
 
+import yaml
+
 OWNED = [".config/**/*", "docs/starter/*", ".claude/hooks/*", ".github/workflows/rust-starter*.yml"]
 PROJECT_OWNED = {".config/nextest.toml"}
 MAY_BE_DELETED = {".github/workflows/rust-starter-nightly.yml"}  # the `nightly` question
 # `just` settings that change what every recipe runs in: `set shell := ["true"]` makes each gate pass.
 RUNS_RECIPES = ["shell", "default_script", "working_directory", "no_cd", "dotenv_override"]
-USES = re.compile(r"^\s*uses:.*$", re.M)
 
 
 def main(project, render, base):
@@ -79,10 +85,10 @@ def template_files(project, render, listed):
             continue
         if have.is_file() and not have.is_symlink() and have.read_bytes() == want.read_bytes():
             continue
-        # Even a listed workflow calls the starter's jobs at the commit the project was rendered from.
         if name.endswith(".yml") and "rust-starter" in name and have.is_file():
-            if USES.findall(read(have)) != USES.findall(read(want)):
-                yield f"{name}: its `uses:` line must stay {USES.findall(read(want))[0].strip()}"
+            lost = list(starter_jobs(read(have), read(want)))
+            if lost:
+                yield from (f"{name}: {problem}" for problem in lost)
                 continue
         if name not in listed:
             yield (
@@ -91,6 +97,56 @@ def template_files(project, render, listed):
                 "deny.toml, justfile, lefthook.yml). `uvx copier update` restores the file. If it "
                 f'must differ here, add to guards.toml, under [files]: "{name}" = "<why>"'
             )
+
+
+def starter_jobs(have, want):
+    """What keeps the starter's jobs from running as the template runs them. A listed file may add
+    jobs of its own, inputs, and a condition that depends on the run."""
+    want = yaml.safe_load(want)
+    try:
+        have = yaml.safe_load(have)
+        jobs = {name: job for name, job in have["jobs"].items() if isinstance(job, dict)}
+    except (yaml.YAMLError, AttributeError, KeyError, TypeError):
+        yield "cannot be read as a workflow"
+        return
+    calls = {name: job["uses"] for name, job in want["jobs"].items()}
+    starters = tuple(uses.split("/.github/")[0].lower() + "/" for uses in calls.values())
+    ours = {n: j["uses"] for n, j in jobs.items() if str(j.get("uses", "")).lower().startswith(starters)}
+    if ours != calls:
+        lines = "; ".join(f"job `{name}`, uses: {uses}" for name, uses in calls.items())
+        yield f"its one call of the starter must stay as rendered ({lines})"
+        return
+    for name in calls:
+        for job in sorted(needed(jobs, name)):
+            if job in jobs and never_varies(jobs[job].get("if")):
+                yield f"job `{job}` has a condition that does not depend on the run, so `{name}` may never run"
+    # YAML 1.1 reads the key `on` as true.
+    had, has = want[True], have.get(True, have.get("on"))
+    has = has if isinstance(has, dict) else dict.fromkeys([has] if isinstance(has, str) else has or [])
+    gone = [event for event in had if event not in has]
+    if gone or has.get("pull_request") != had.get("pull_request"):
+        yield f"it must still run on {', '.join(gone or ['pull_request'])}, as the template does"
+
+
+def needed(jobs, name, seen=()):
+    """The job and every job it waits for: when one of those is skipped, so is this one."""
+    needs = jobs.get(name, {}).get("needs") or []
+    found = {name}
+    for job in [needs] if isinstance(needs, str) else needs:
+        if job not in seen:
+            found |= needed(jobs, job, (*seen, name))
+    return found
+
+
+def never_varies(condition):
+    """`if: false`, `1 == 2`, `false && ...`: true for a condition that no run can change."""
+    if condition is None:
+        return False
+    text = re.sub(r"'[^']*'|\s|\$\{\{|\}\}", lambda m: "''" if m[0][0] == "'" else "", str(condition)).lower()
+    if text in ("true", "always()", "!cancelled()", "success()"):
+        return False
+    constant = re.search(r"(?<![=!]=)\bfalse\b(?![=!]=)", text)
+    return bool(constant) or not re.search(r"\b(github|needs|inputs|vars)[.\[]", text)
 
 
 def dump(project):

@@ -40,7 +40,7 @@ The job renders the starter at `_commit` (`.copier-answers.yml`) and fails when:
 - `deny.toml` has its own `[advisories]` table without `yanked = "deny"`;
 - a debt count in `lints.toml` rose.
 
-When a file, a gate or a setting must differ, say why in `guards.toml`.
+When a file, a gate or a setting must differ, say why in `guards.toml`. A listed `rust-starter.yml` may add jobs of your own, inputs and an `if:` that depends on the run; its call of the starter must stay, in the same job and at the same commit.
 
 What it does not see, so a reviewer must look: whether a reason is true, and changes to `clippy.toml`, the rest of `deny.toml`, `lefthook.yml`, `.cargo/config.toml` (a `runner` there decides how tests run), `.config/nextest.toml`, or a variable such as `test_features`. A pull request that changes `rust-starter.yml` can also stop the job from running: **no `guards` check on a pull request counts as red.**
 
