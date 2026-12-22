@@ -8,7 +8,7 @@ diff_cover := "diff-cover==12.0.0"
 # (a database, a sandbox) sets its own after `set allow-duplicate-variables` in justfile:
 # test_features := "--features fast-tests"
 test_features := "--all-features"
-# The feature flags clippy and rustdoc run with (`lint`, `doc`, `lint-changed`, `debt`). A project whose
+# The feature flags `lint`, `doc`, `lint-changed`, `debt` and `msrv` build with. A project whose
 # features cannot all be on at once (two that exclude each other) sets its own, like `test_features`.
 lint_features := "--all-features"
 
@@ -128,7 +128,7 @@ msrv:
     v=$(sed -nE 's/^rust-version = "([^"]+)".*/\1/p' Cargo.toml)
     [[ -n $v ]] || { echo 'set rust-version in [workspace.package] of Cargo.toml' >&2; exit 1; }
     rustup toolchain install --profile minimal --no-self-update "$v"
-    cargo "+$v" check --workspace --all-targets --all-features --locked
+    cargo "+$v" check --workspace --all-targets {{lint_features}} --locked
 
 commits base head:
     .config/scripts/commit-msg.sh --range {{base}} {{head}}

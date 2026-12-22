@@ -805,6 +805,15 @@ just msrv >/dev/null 2>&1 || die "just msrv broke on a trailing comment"
 reset "$init"
 fn_bad 'pub fn lock(f: &std::fs::File) -> std::io::Result<()> { f.lock() }' crates/config/src/lib.rs
 rejects file_lock just msrv; reset "$init"
+says 'check --workspace --all-targets --all-features --locked' just -n msrv || { cat "$log"; die "msrv does not build all features by default"; }
+# Two features that exclude each other: --all-features cannot build, the project's lint_features can.
+printf '\n[features]\ndev = []\nstaging = []\n' >> crates/config/Cargo.toml
+printf '\n#[cfg(all(feature = "dev", feature = "staging"))]\ncompile_error!("pick one server");\n' >> crates/config/src/lib.rs
+rejects "pick one server" just msrv
+printf '\nlint_features := "--features config/staging"\n' >> justfile
+just msrv >"$log" 2>&1 || { cat "$log"; die "msrv ignores the project's lint_features"; }
+reset "$init"
+echo "ok: msrv rejects newer APIs and builds with the project's lint_features"
 
 echo "== 15 a project recipe replaces the starter's; setup refuses core.hooksPath"
 printf '\ntest:\n    echo project-test\n' >> justfile
