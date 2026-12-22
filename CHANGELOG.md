@@ -4,13 +4,15 @@
 ### Faster CI and hooks
 - The tests run once per pull request. The new `test` job (it replaces `coverage`) runs `just cover`: nextest and the doctests in one instrumented build, then the coverage floor. `check` runs every other gate and builds no tests. `test` also runs on main.
 - `just cover` now runs the doctests too (`just cover-doc`), against the build it just made.
-- No job waits for another. The `scope` job is gone: each job decides in its first step whether the change can affect it. A failed or empty diff now builds everything (it used to skip), and code moved to `docs/` counts as a code change.
+- No job waits for another. The `scope` job is gone: each job decides in its first step whether the change can affect it. A failed or empty diff, or a `docs-only` that is not a valid regex, now builds everything (it used to skip), and code moved to `docs/` counts as a code change.
 - New `runs-on-heavy` and `runs-on-light` inputs, from the repository variables `RUNNER_HEAVY` and `RUNNER_LIGHT` (labels as JSON). Unset means `ubuntu-latest`; fork pull requests always run there. Self-hosted runners skip GitHub's cache, install only missing tools, and keep `target/` through the machine's own `sr-target` command (README).
 - Dependencies are cached with `actions/cache`, saved from main only and only for a new key (rustc version, `Cargo.toml`, `Cargo.lock`, repo visibility), after `.config/scripts/cache-strip-private.sh`:
   - Public repo: crates.io crates only (a keep-list, so a renamed `[lib]` of a git dependency goes too). It fails the job, so nothing is saved, if a file still names a git checkout. A public repo with a private git dependency used to save no cache.
   - Private repo: its git dependencies are kept as well.
   - A crates.io crate that shares its name with a workspace crate (e.g. `log`) stays cached.
+  - On a public repo it also removes other registries' crate files from `~/.cargo/registry`.
   - Outside CI it refuses to run unless `CARGO_HOME` is set.
+  - A new Rust release starts from an empty cache: nothing the old compiler built is reused, and it would stay in the cache for good.
 - CI builds use `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
 - Git hooks compile nothing. Pre-commit runs rustfmt, typos and gitleaks on the staged files, in parallel; pre-push runs rustfmt and typos on the whole tree, lints drift and the pushed commits' subjects. Clippy moved out of pre-push; the Claude Code Stop hook and CI keep it.
 - `just wiring` fails outside CI when the git hooks are not installed, and says the command to run.

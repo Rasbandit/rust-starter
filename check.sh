@@ -87,6 +87,10 @@ done
 for job in check test msrv; do
   key=$(yq "explode(.) | .jobs.$job.steps[] | select(.uses // \"\" | test(\"cache/restore\")) | .with.key" "$ci")
   [[ $key == *steps.rustc.outputs.version* && $key == *Cargo.toml* && $key == *Cargo.lock* ]] || die "$job's cache key lacks the rustc version, Cargo.toml or Cargo.lock: $key"
+  # Nothing an older compiler built is reused, yet the stripper keeps it (it goes by crate name), so a
+  # cache restored across a Rust release would carry one more dead copy of every crate each time.
+  while read -r k; do [[ $k == *steps.rustc.outputs.version* ]] || die "$job restores another compiler's cache, which only grows: $k"; done \
+    < <(yq "explode(.) | .jobs.$job.steps[] | select(.uses // \"\" | test(\"cache/restore\")) | .with[\"restore-keys\"]" "$ci" | grep .)
   # A repo made public must not restore the caches it saved while private.
   while read -r k; do [[ $k == *repository.private* ]] || die "$job's cache key does not name the repo's visibility: $k"; done \
     < <(echo "$key"; yq "explode(.) | .jobs.$job.steps[] | select(.uses // \"\" | test(\"cache/restore\")) | .with[\"restore-keys\"]" "$ci" | grep .)
@@ -121,6 +125,7 @@ scoped true "$docs" 'git mv crates/a.rs docs/a.rs' # code moved to docs/ is a co
 scoped true "$docs" ':' # nothing changed: build
 scoped true "$docs" 'echo b >> README.md' 0123456789012345678901234567890123456789 # the diff fails: build
 scoped true "$docs" 'echo b >> README.md' '' # a push
+scoped true '(\.md|^web/' 'echo b >> crates/a.rs' # not a valid regex: build, not skip everything
 rm -rf "$sr"
 srt=$(yq 'explode(.) | .jobs.check.steps[] | select(.run // "" | test("sr-target")) | .run' "$ci")
 for job in check test msrv; do
@@ -178,6 +183,7 @@ strip_fixture() { # a target dir with crates.io crates (serde; md-5, whose libra
   echo "private generated code" > "$p/build/room-core/$h/out/gen.rs"
   touch target/lcov.info target/CACHEDIR.TAG target/llvm-cov-target/a.profraw target/llvm-cov-target/demo.profdata
   mkdir -p target/doc/app cargo/git/checkouts/private-1 cargo/git/db/private-1
+  mkdir -p cargo/registry/{index,cache,src}/{index.crates.io-1,crates.corp.example-2}
 }
 strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
 (
@@ -193,6 +199,8 @@ strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
       [[ ! -e $p/$f ]] || die "the stripper left $p/$f"
     done
   done
+  [[ $(cd cargo/registry && echo */*) == "cache/index.crates.io-1 index/index.crates.io-1 src/index.crates.io-1" ]] \
+    || die "the stripper keeps another registry's crates in CARGO_HOME/registry, or drops crates.io's"
   [[ ! -e target/lcov.info && ! -e target/llvm-cov-target/a.profraw && ! -e target/llvm-cov-target/demo.profdata && ! -e target/doc && ! -e cargo/git && -f target/CACHEDIR.TAG ]] \
     || die "the stripper left reports, docs or CARGO_HOME/git"
   [[ -f target/new/debug/build/serde/$h/out/libserde-$h.rlib && -f target/new/debug/deps/libserde-$h.rlib ]] || die "the stripper dropped a crates.io crate in the newer layout"

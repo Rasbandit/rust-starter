@@ -78,7 +78,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0 # origin/main is the copy detector's and the coverage diff's baseline
-      # Fails closed: a diff error or an empty file list builds everything. --no-renames: code moved
+      # Fails closed: a diff error, an empty file list or an invalid regex builds everything. --no-renames: code moved
       # to docs/ still counts as a code change.
       - &scope
         id: scope
@@ -87,8 +87,10 @@ jobs:
           DOCS: ${{ inputs.docs-only }}
         run: |
           rust=true
-          if [[ -n $BASE ]] && files=$(git diff --name-only --no-renames "$BASE...HEAD") && [[ -n $files ]] \
-            && ! grep -qvE "$DOCS" <<<"$files"; then rust=false; fi
+          if [[ -n $BASE ]] && files=$(git diff --name-only --no-renames "$BASE...HEAD") && [[ -n $files ]]; then
+            other=0; grep -qvE "$DOCS" <<<"$files" || other=$?
+            if ((other == 1)); then rust=false; fi # 1: every path matches; 2: DOCS is not a valid regex
+          fi
           echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
       # Private git dependency: the key lives in ssh-agent memory only; github.com's host key is pinned.
       # Written once here and reused below (*private-git). With no key (a fork pull request gets no
@@ -166,7 +168,6 @@ jobs:
           key: v3-rust-starter-check-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
           restore-keys: |
             v3-rust-starter-check-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
-            v3-rust-starter-check-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-
       # Before `just check`: a justfile that no longer imports the starter's recipes would run
       # stale gates and pass.
       - run: .config/scripts/wiring-check.sh
@@ -228,7 +229,6 @@ jobs:
           key: v3-rust-starter-test-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
           restore-keys: |
             v3-rust-starter-test-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
-            v3-rust-starter-test-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-
       - if: steps.scope.outputs.rust == 'true'
         env:
           BASE: ${{ inputs.self-test && 'origin/main' || github.base_ref && format('origin/{0}', github.base_ref) || 'HEAD' }}
@@ -266,7 +266,6 @@ jobs:
           key: v3-rust-starter-msrv-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
           restore-keys: |
             v3-rust-starter-msrv-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
-            v3-rust-starter-msrv-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-
       - if: steps.scope.outputs.rust == 'true'
         run: just msrv
         working-directory: ${{ env.DIR }}

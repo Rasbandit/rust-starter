@@ -5,7 +5,7 @@
 #   - every git dependency (a private repo's source and build output), every workspace or path crate
 #     and every crate from another registry,
 #   - the top-level outputs of each profile (binaries, dep-info, docs) and incremental state,
-#   - $CARGO_HOME/git (git dependency checkouts and clones).
+#   - $CARGO_HOME/git (git dependency checkouts and clones), and other registries in $CARGO_HOME/registry.
 # Then it fails if any file still names a git checkout, so the caller saves nothing.
 # KEEP_GIT_CRATES=true (a private repo, whose caches only its own people can read) keeps the git
 # dependencies too: only workspace crates, other registries, outputs and reports go.
@@ -126,7 +126,13 @@ for dir in "$@"; do
   prune_others "$dir"
   find "$dir" -type f \( -name '*.profraw' -o -name '*.profdata' \) -delete
 done
-[[ $keep_git == true ]] || rm -rf -- "$cargo_home/git"
+if [[ $keep_git != true ]]; then
+  rm -rf -- "$cargo_home/git"
+  # Another registry's index and crate files (their sources): registry/{index,cache,src}/<host>-<hash>.
+  for d in "$cargo_home"/registry/*/*; do
+    [[ ! -e $d || ${d##*/} == index.crates.io-* ]] || rm -rf -- "$d"
+  done
+fi
 
 # grep -q stops at the first match; 1 is clean, and any other status (an unreadable file) fails.
 # No target directory (every build gate skipped): no build output to leak, nothing to check.
