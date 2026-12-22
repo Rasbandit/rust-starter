@@ -7,6 +7,11 @@ updates:
     cooldown: { default-days: 3 }
     commit-message: { prefix: build, include: scope } # build(deps): bump ...
     groups: { cargo: { patterns: ["*"] } }
+  - package-ecosystem: rust-toolchain # rust-toolchain.toml
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 3 }
+    commit-message: { prefix: build, include: scope } # build(deps): bump ...
   - package-ecosystem: cargo
     directory: /fuzz # its own lockfile, so nightly fuzzing builds pinned versions
     schedule: { interval: weekly }

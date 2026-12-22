@@ -10,7 +10,7 @@ actionlint "$here"/.github/workflows/*.yml
 jq -e . "$here"/.claude-plugin/marketplace.json "$here"/plugin/.claude-plugin/plugin.json >/dev/null
 die() { echo "FAIL: $*" >&2; exit 1; }
 export CI=true # the renders below have no git hooks installed; 6a unsets it to test that check
-unpinned() { grep -HnE '^\s*(- )?uses:' "$@" | grep -vE 'uses: \./|@[0-9a-f]{40}( |$)'; }
+pins="$here/template/.config/scripts/workflows-check.sh"
 grep -q 'extend-identifiers' "$here/README.md" || die "README must point adopters at extend-identifiers, not extend-words, for a typos baseline"
 
 uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$here" "$out"
@@ -41,9 +41,22 @@ new_crate() { # a crate that depends on config and never uses it
 }
 
 echo "== workflows: every action and the shared workflow pinned to a commit SHA"
-unpinned "$here"/.github/workflows/*.yml .github/workflows/*.yml && die "unpinned action"
-printf '    steps:\n      - uses: Swatinem/rust-cache@v2\n' > "$log.yml"
-unpinned "$log.yml" >/dev/null || die "the pin check accepted a tag"
+for d in "$here" "$out"; do "$pins" "$d" || die "unpinned action or invalid workflow in $d"; done
+wf="$stub/wf" && mkdir -p "$wf/.github/workflows" "$wf/.github/actions/a"
+workflow() { printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n%s\n' "$1" > "$wf/.github/workflows/a.yml"; }
+sha40=3d3c42e5aac5ba805825da76410c181273ba90b1
+printf 'runs:\n  using: composite\n  steps:\n    - uses: "actions/cache@%s"\n' $sha40 > "$wf/.github/actions/a/action.yml"
+workflow "      - uses: actions/checkout@$sha40 # v7"$'\n      - uses: ./.github/actions/a'
+printf 'name: a\ndescription: a\n' >> "$wf/.github/actions/a/action.yml"
+"$pins" "$wf" || die "the workflow check refused pinned and local actions"
+for bad in actions/checkout@v7 "'actions/checkout@main'" docker://alpine:3 actions/checkout; do
+  workflow "      - uses: $bad"
+  rejects "pin these to a commit SHA" "$pins" "$wf"
+done
+workflow $'      - run: echo ${{ nope.x }}'
+rejects 'undefined variable "nope"' "$pins" "$wf"
+workflow '      - run: echo'; sed -i 's/@[0-9a-f]*/@v4/' "$wf/.github/actions/a/action.yml"
+rejects "actions/a/action.yml" "$pins" "$wf"
 echo "ok: all pinned; the check rejects a tag"
 
 echo "== workflows: the private git step keeps the key in ssh-agent, fails closed and rewrites one URL"
@@ -82,7 +95,7 @@ done
 [[ $saves == 3 ]] || die "check, test and msrv should each save a cache, found $saves saves"
 [[ $(yq 'explode(.) | .jobs[].steps[] | select(.run // "" | test("cache-strip-private")) | .env.KEEP_GIT_CRATES' "$ci" | sort -u) == "\${{ github.event.repository.private }}" ]] \
   || die "only a private repo may keep git dependencies in its cache"
-# rust-toolchain.toml says stable: without the rustc version a new release hits the old key, rebuilds
+# rust-toolchain.toml can say stable: without the rustc version a new release hits the old key, rebuilds
 # everything and never saves. Cargo.toml holds rust-version, msrv's toolchain.
 for job in check test msrv; do
   key=$(yq "explode(.) | .jobs.$job.steps[] | select(.uses // \"\" | test(\"cache/restore\")) | .with.key" "$ci")
@@ -333,7 +346,7 @@ lan=$(git -C "$here" ls-files -z | grep -zv -e '\.md$' -e '^check\.sh$' | (cd "$
 echo "ok: no LAN address or LAN_* variable in the starter"
 min=$(sed -n 's/^_min_copier_version: "\(.*\)"/\1/p' "$here/copier.yml")
 uvx "copier@$min" copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$here" "$out.old"
-unpinned "$out.old"/.github/workflows/rust-starter*.yml && die "copier $min does not pin the shared workflow"
+"$pins" "$out.old" || die "copier $min does not pin the shared workflow"
 mv "$out.old" "$out.min"
 echo "ok: the declared minimum copier ($min) pins the shared workflow"
 jq -e '.permissions.deny | index("Bash(LEFTHOOK=0 *)") and index("Bash(git -c core.hooksPath*)") and index("Read(./.env.local)")' .claude/settings.json >/dev/null \
@@ -409,6 +422,8 @@ grep -q 'config::VARS' docs/starter/rules.md || die "a new project's rules lost 
 
 [[ -f .github/workflows/rust-starter-nightly.yml ]] || die "a new project lacks the nightly workflow"
 git ls-files --error-unmatch fuzz/Cargo.lock >/dev/null || die "fuzz/Cargo.lock is not committed (nightly fuzzing would float)"
+grep -qE '^channel = "[0-9]+\.[0-9]+\.[0-9]+"$' rust-toolchain.toml || die "rust-toolchain.toml must pin one release, not a channel"
+grep -q 'package-ecosystem: rust-toolchain' .github/dependabot.yml || die "nothing would move the pinned toolchain"
 echo "== clean project passes every gate"
 just check
 just secrets
@@ -462,6 +477,32 @@ just lint || die "a print in a test failed just lint"
 if grep -rnE '#!?\[(allow|expect)' crates/invariant; then die "crates/invariant needs an exception from a lint"; fi
 reset "$init"
 echo "ok: a dropped error, a hidden panic and a print fail; a print in a test passes; crates/invariant needs no exception"
+
+echo "== 3b every library crate has a row in the shared-modules table; no secret in a log field"
+new_crate
+rejects "crates/extra" just modules
+# In another cell or a longer name it is not its row.
+printf '| Extras | \x60crates/extra-fast\x60 | |\n' >> docs/shared-modules.md
+rejects "crates/extra" just modules
+printf '| Extra | \x60crates/extra\x60 | |\n' >> docs/shared-modules.md
+just modules || die "a crate with a row failed just modules"
+reset "$init"
+for bad in 'info!(password, "x")' 'warn!(user = 1, api_token = %t, "x")' 'error!("got {token:?}")' $'debug!(\n    a = f(b, (c)),\n    ?self.session_token,\n    "it ) broke"\n)'; do
+  printf 'fn f() {\n    tracing::%s;\n}\n' "$bad" > crates/app/src/leak.rs
+  rejects "leak.rs:2: " just log-fields
+done
+cat > crates/app/src/leak.rs <<'RS'
+fn f() {
+    info!(api_token_set = c.api_token.is_some(), "token");
+    // info!(password, "x");
+    info!(url = "http://x", token_len = token.len(), "{{token}} (secret, password)");
+    parse(token, '"', secret);
+    info!(kind = kind_of(token), "x");
+    let x = "/* info!(password) */";
+}
+RS
+just log-fields || die "just log-fields refused a harmless log line"
+reset "$init"
 
 echo "== 4 errors: only binaries use anyhow"
 new_crate && sed -i 's/^config.workspace = true/config.workspace = true\nanyhow.workspace = true/' crates/extra/Cargo.toml
@@ -719,7 +760,7 @@ echo "ok: spaced headers and empty tables move or go; comments in a moved table 
 reset "$init"
 echo 'rust.missing_docs = "deny"' >> lints.toml && just lints
 owned=(clippy.toml deny.toml lefthook.yml docs/shared-modules.md docs/brief.md crates/app/Cargo.toml AGENTS.md CLAUDE.md
-  justfile .gitignore rust-toolchain.toml rustfmt.toml .github/dependabot.yml .claude/settings.json .env.schema
+  justfile .gitignore rust-toolchain.toml rustfmt.toml .editorconfig .config/nextest.toml .github/dependabot.yml .claude/settings.json .env.schema
   fuzz/Cargo.toml .cargo/mutants.toml)
 for f in "${owned[@]}"; do echo '# mine' >> "$f"; done
 echo '# local edit' | tee -a docs/starter/rules.md .config/{starter.just,lefthook.yml,lints.toml,deny.toml} >/dev/null
@@ -861,6 +902,9 @@ printf "\nlint_features := \"--features 'app/dhat-heap telemetry/otel'\"\n" >> j
 .config/scripts/lint-changed.sh --shared-all >"$log" 2>&1 \
   || { cat "$log"; die "lint-changed split a quoted lint_features unlike just lint"; }
 reset "$init"
+printf '\nlint_features := "--features no-such-feature"\nlint_changed_features := ""\n' >> justfile
+.config/scripts/lint-changed.sh --shared-all >"$log" 2>&1 || { cat "$log"; die "lint-changed ignores lint_changed_features"; }
+reset "$init"
 echo "ok: lint-changed uses the project's lint_features, quoted as just lint reads it"
 single="$out.old/single" && mkdir -p "$single/src" "$single/.config"
 cp -R .config/scripts "$single/.config/"
@@ -907,6 +951,13 @@ printf '\n#[cfg(all(feature = "dev", feature = "staging"))]\ncompile_error!("pic
 rejects "pick one server" just msrv
 printf '\nlint_features := "--features config/staging"\n' >> justfile
 just msrv >"$log" 2>&1 || { cat "$log"; die "msrv ignores the project's lint_features"; }
+fn_bad $'#[cfg(feature = "dev")]\nfn only_in_dev() {}' crates/config/src/lib.rs
+just lint >"$log" 2>&1 || { cat "$log"; die "the staging build has no dev code"; }
+printf '\nlint_also := " ; -p config --features dev"\n' >> justfile
+rejects "only_in_dev" just lint
+grep -q 'cargo clippy  *-p config --features dev --all-targets' "$log" || die "lint_also did not name what it ran"
+says 'check  *-p config --features dev' just msrv || { cat "$log"; die "msrv ignores lint_also"; }
+says 'cargo doc  *-p config --features dev' just doc || { cat "$log"; die "doc ignores lint_also"; }
 reset "$init"
 echo "ok: msrv rejects newer APIs and builds with the project's lint_features"
 
@@ -942,6 +993,11 @@ done
 says 'nextest.*--no-fail-fast' just -n cover || { cat "$log"; die "cover stops at the first failure"; }
 reset "$init"
 echo "ok: test_features in justfile replaces --all-features in test, cover and mutants; cover runs every test"
+
+echo "== 16a a test that hangs is stopped"
+fn_bad $'#[cfg(test)]\nmod hang {\n    #[test]\n    fn hangs() {\n        std::thread::sleep(std::time::Duration::from_secs(60));\n    }\n}' crates/config/src/lib.rs
+sed -i 's/period = "60s", terminate-after = 5/period = "1s", terminate-after = 2/' .config/nextest.toml
+rejects "TIMEOUT.*hangs" just test; reset "$init"
 
 echo "== 17 coverage floor on changed lines"
 git update-ref refs/remotes/origin/main HEAD

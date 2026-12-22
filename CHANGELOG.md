@@ -9,6 +9,10 @@
 - **A private repo with no `RUNNER_HEAVY` or `RUNNER_LIGHT` now fails before any machine starts,** with a message that names the variable, instead of using paid minutes. To pay on purpose, set the variable to `"ubuntu-latest"`, quotes included.
 - The nightly keeps the inputs fuzzing found, uses tools the runner already has, and can fetch a private git dependency (same variable and secret). `mutants` never uses `sr-target`, which could leave a mutated build behind.
 - Docker jobs that run at once on one machine no longer share an image, a compose project or a builder, and remove what they made.
+- New gates in `just check`: `workflows` (actionlint, and every action in your own workflows pinned to a commit SHA), `modules` (each library crate has a row in `docs/shared-modules.md`) and `log-fields` (no log field named like a secret). **Expect hits after `copier update`.**
+- `rust-toolchain.toml` pins a release and Dependabot moves it. Yours is project-owned: pin it too, and add the `rust-toolchain` entry to your `.github/dependabot.yml`.
+- `.config/nextest.toml` (project-owned, written when missing): a hanging test is stopped after 5 minutes. `.editorconfig` too.
+- `lint_also` in `justfile`: more feature sets for `lint`, `doc` and `msrv`, for features that exclude each other. `lint_changed_features`: what the Claude Code hook lints with.
 ### Faster CI and hooks
 - The tests run once per pull request. The new `test` job (it replaces `coverage`) runs `just cover`: nextest and the doctests in one instrumented build, then the coverage floor. `check` runs every other gate and builds no tests. `test` also runs on main.
 - `just cover` now runs the doctests too (`just cover-doc`), against the build it just made.
