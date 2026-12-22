@@ -20,6 +20,7 @@ if ! base=$(git merge-base HEAD origin/main 2>/dev/null); then
   fi
   base=$(git rev-parse HEAD)
 fi
+named=""
 changed=$({
   git diff --name-only "$base"
   git ls-files --others --exclude-standard
@@ -28,16 +29,18 @@ changed=$({
 shared=$(grep -E '^(Cargo\.(toml|lock)|clippy\.toml|lints\.toml|rust-toolchain\.toml|\.config/)' <<<"$changed" || true)
 if [[ -n $shared && ${1:-} == --shared-all ]]; then
   set -- --workspace
+  named=" --workspace"
 else
   [[ -z $shared ]] || echo "lint-changed: shared files changed ($(tr '\n' ' ' <<<"$shared")): run 'just lint' before you push" >&2
   set --
   # A root package (manifest at the top) owns src/, tests/, benches/, examples/ and build.rs.
-  while read -r name dir; do
+  # `-p` takes the package id: a dependency may have the same name as a crate here.
+  while read -r name id dir; do
     if [[ $dir == Cargo.toml ]]; then pattern='^(src|tests|benches|examples)/|^build\.rs$'; else pattern="^$dir/"; fi
-    grep -qE "$pattern" <<<"$changed" && set -- "$@" -p "$name"
+    grep -qE "$pattern" <<<"$changed" && set -- "$@" -p "$id" && named+=" -p $name"
   done < <(cargo metadata --no-deps --format-version 1 \
-    | jq -r --arg root "$PWD/" '.packages[] | "\(.name) \(.manifest_path | ltrimstr($root) | rtrimstr("/Cargo.toml"))"')
+    | jq -r --arg root "$PWD/" '.packages[] | "\(.name) \(.id) \(.manifest_path | ltrimstr($root) | rtrimstr("/Cargo.toml"))"')
   (($#)) || exit 0
 fi
-echo "lint-changed: cargo clippy $*" >&2
+echo "lint-changed: cargo clippy$named" >&2
 cargo clippy "$@" --no-deps --all-targets "${features[@]}" --locked -- -D warnings >&2
