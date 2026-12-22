@@ -9,11 +9,20 @@ clippy.pedantic = { level = "deny", priority = -1 }
 clippy.nursery = { level = "deny", priority = -1 }
 clippy.cargo = { level = "deny", priority = -1 }
 clippy.cargo_common_metadata = "allow" # nothing here is published
+clippy.multiple_crate_versions = "allow" # `just deny` reports duplicates as a warning (deny.toml)
 clippy.redundant_pub_crate = "allow" # contradicts unreachable_pub
 clippy.unwrap_used = "deny"
 clippy.expect_used = "deny"
 clippy.panic = "deny"
 clippy.indexing_slicing = "deny"
+clippy.unreachable = "deny"
+clippy.string_slice = "deny" # `&text[a..b]` panics inside a character; `text.get(a..b)` does not
+# An error nobody sees: handle it, return it, or log it.
+clippy.let_underscore_must_use = "deny"
+clippy.unused_result_ok = "deny"
+clippy.map_err_ignore = "deny" # `map_err(|_| ...)` loses the cause: keep it as the source
+clippy.print_stdout = "deny" # logs go through tracing
+clippy.print_stderr = "deny"
 clippy.dbg_macro = "deny"
 clippy.todo = "deny"
 clippy.unimplemented = "deny"

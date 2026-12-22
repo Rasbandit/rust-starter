@@ -4,6 +4,8 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true
 max-fn-params-bools = 0 # a bool parameter becomes an enum or two functions
 # One entry per shared module (docs/shared-modules.md): ban the raw call, name the replacement.
 disallowed-methods = [

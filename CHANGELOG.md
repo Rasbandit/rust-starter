@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+### Fixes from the template audit
+- Seven new lints, errors in every project: `let_underscore_must_use`, `unused_result_ok`, `map_err_ignore`, `string_slice`, `unreachable`, `print_stdout`, `print_stderr`. **Expect hits after `copier update`:** run `just debt`, then pay them off. Add `allow-print-in-tests = true` to your `clippy.toml`.
+- `crates/invariant` (new projects): `must`, `item`, `item_mut` and `fit` stop the program when a value only a bug could make missing is missing. The rules say when to use it, when to return an error and when to handle the `None`.
+- `clippy.multiple_crate_versions` is off: `just deny` already reports duplicates as a warning, and most dependency trees have one.
 ### Faster CI and hooks
 - The tests run once per pull request. The new `test` job (it replaces `coverage`) runs `just cover`: nextest and the doctests in one instrumented build, then the coverage floor. `check` runs every other gate and builds no tests. `test` also runs on main.
 - `just cover` now runs the doctests too (`just cover-doc`), against the build it just made.

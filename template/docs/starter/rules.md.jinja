@@ -17,7 +17,15 @@ Template-owned: `copier update` overwrites this file. Project rules go in `AGENT
 - A library crate returns its own `Error` enum, built with `thiserror`: one variant per thing a caller can act on, with the source error in `#[source]` / `#[from]`. No `Box<dyn Error>`, no `String` errors.
 - Only binaries use `anyhow`, at the top (`main`), adding context with `.context("...")`. {% if adopt %}To enforce it, ban `anyhow` in `deny.toml` with your binaries as its `wrappers`.{% else %}`deny.toml` lets only `app` depend on `anyhow`; add other binaries to its `wrappers`.{% endif %}
 - Never put a secret in an error or a log field. Secrets are `secrecy::SecretString`, which prints as `[REDACTED]`.
-- Panics are bugs: `unwrap`, `expect`, `panic!` and indexing are lint errors outside tests.
+- Panics are bugs: `unwrap`, `expect`, `panic!`, `unreachable!`, indexing and slicing text are lint errors, outside tests.
+- A value that may be missing is one of three cases; decide which:
+  1. It comes from outside (a file, a request, a user): return an error that names it.
+  2. Missing is a normal answer: handle the `None`.
+  3. Only a mistake in this program could make it missing: stop, loudly, {% if adopt %}through one small helper that panics with a message at the caller's line (a new project gets it as `crates/invariant`){% else %}with `must`, `item`, `item_mut` or `fit` from `crates/invariant`{% endif %}.
+
+  Never quiet case 3 with `if let Some`, `unwrap_or_default` or `unwrap_or(0)`: the program goes on with a wrong result, and nobody is told. No lint can tell the cases apart, so reviewers check this.
+- Do not drop an error: `let _ =`, `.ok();` and `map_err(|_| ...)` are lint errors. Return it, or log it and say why going on is right.
+- Print nothing: use `tracing`. A command-line tool whose output is the product says so once, at the top of its `main.rs`: `#![expect(clippy::print_stdout, reason = "...")]`.
 
 ## Code
 - Write the failing test first. A test checks behaviour, not a restated constant or the implementation's own logic.

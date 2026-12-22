@@ -428,6 +428,25 @@ echo "== 3 shared-module ban"
 fn_bad $'/// Home.\n#[must_use]\npub fn home() -> Option<String> {\n    std::env::var("HOME").ok()\n}' crates/config/src/lib.rs
 rejects 'disallowed method' just lint; reset "$init"
 
+echo "== 3a failures nobody would see: dropped errors, panics by another name, prints"
+silent() { # silent LINT BODY: a function with BODY fails just lint, on LINT
+  fn_bad "$(printf '/// Bad.\n#[must_use]\npub fn bad(text: &str) -> usize {\n%s\n    text.len()\n}' "$2")" crates/config/src/lib.rs
+  rejects "clippy::${1//_/[-_]}" cargo clippy -p config --locked --message-format=json; reset "$init"
+}
+silent let_underscore_must_use '    let _ = std::fs::remove_file(text);'
+silent unused_result_ok '    std::fs::remove_file(text).ok();'
+silent string_slice '    assert_eq!(&text[..1], "a");'
+silent unreachable '    if text.is_empty() { unreachable!("never") }'
+silent print_stdout '    println!("{text}");'
+silent print_stderr '    eprintln!("{text}");'
+silent map_err_ignore '    let n: Result<u8, std::fmt::Error> = text.parse().map_err(|_| std::fmt::Error);
+    if n.is_err() { return 0; }'
+fn_bad $'#[cfg(test)]\nmod prints {\n    #[test]\n    fn shows() {\n        println!("in a test");\n    }\n}' crates/config/src/lib.rs
+just lint || die "a print in a test failed just lint"
+if grep -rnE '#!?\[(allow|expect)' crates/invariant; then die "crates/invariant needs an exception from a lint"; fi
+reset "$init"
+echo "ok: a dropped error, a hidden panic and a print fail; a print in a test passes; crates/invariant needs no exception"
+
 echo "== 4 errors: only binaries use anyhow"
 new_crate && sed -i 's/^config.workspace = true/config.workspace = true\nanyhow.workspace = true/' crates/extra/Cargo.toml
 cargo generate-lockfile -q --offline
