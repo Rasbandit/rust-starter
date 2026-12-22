@@ -609,16 +609,16 @@ if grep -qE '^\[ *workspace\.lints\.' Cargo.toml; then die "just lints left a sp
 echo "ok: spaced headers and empty tables move or go; comments in a moved table are kept"
 reset "$init"
 echo 'rust.missing_docs = "deny"' >> lints.toml && just lints
-owned=(clippy.toml deny.toml docs/shared-modules.md docs/brief.md crates/app/Cargo.toml AGENTS.md CLAUDE.md
+owned=(clippy.toml deny.toml lefthook.yml docs/shared-modules.md docs/brief.md crates/app/Cargo.toml AGENTS.md CLAUDE.md
   justfile .gitignore rust-toolchain.toml rustfmt.toml .github/dependabot.yml .claude/settings.json .env.schema
   fuzz/Cargo.toml .cargo/mutants.toml)
 for f in "${owned[@]}"; do echo '# mine' >> "$f"; done
-echo 'local edit' | tee -a docs/starter/rules.md .config/starter.just >/dev/null
+echo '# local edit' | tee -a docs/starter/rules.md .config/{starter.just,lefthook.yml,lints.toml,deny.toml} >/dev/null
 commit "chore: local edits"
 mine=$(git rev-parse HEAD)
 uvx copier recopy --quiet --defaults --overwrite --vcs-ref=HEAD
 git diff --exit-code "$mine" -- Cargo.toml lints.toml "${owned[@]}"
-if grep -q 'local edit' docs/starter/rules.md .config/starter.just; then die "copier kept a local edit to a template-owned file"; fi
+if grep -q 'local edit' docs/starter/rules.md .config/{starter.just,lefthook.yml,lints.toml,deny.toml}; then die "copier kept a local edit to a template-owned file"; fi
 echo "ok: copier recopy keeps project-owned files (AGENTS.md, .claude/settings.json, justfile...) and resets template-owned ones"
 reset "$init"
 

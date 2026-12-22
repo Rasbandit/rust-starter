@@ -15,6 +15,7 @@
 - Git hooks compile nothing. Pre-commit runs rustfmt, typos and gitleaks on the staged files, in parallel; pre-push runs rustfmt and typos on the whole tree, lints drift and the pushed commits' subjects. Clippy moved out of pre-push; the Claude Code Stop hook and CI keep it.
 - `just wiring` fails outside CI when the git hooks are not installed, and says the command to run.
 - `check.sh` fails if a tracked file names a LAN address or a `LAN_*` variable.
+- `copier update` now updates `.config/lefthook.yml`, `.config/lints.toml` and `.config/deny.toml`: the rule that protects your own files of those names also matched them, so they kept the version of the first copy. **Expect new lints from this update.**
 - **Upgrade:**
   - Required checks: `rust / scope` and `rust / coverage` no longer exist. Require `rust / test` instead, or pull requests wait forever.
   - `.claude/settings.json` is yours: add `.config/scripts/wiring-check.sh --hooks-installed` to its SessionStart hook (see the template) to be told when the git hooks are missing.
