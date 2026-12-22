@@ -35,11 +35,13 @@ pub enum Error {
         /// The variable.
         name: &'static str,
     },
-    /// The variable is set but is not valid UTF-8.
-    #[error("{name} is not valid UTF-8")]
-    NotUnicode {
+    /// The variable is set but cannot be used as text.
+    #[error("{name} is {problem}")]
+    Unusable {
         /// The variable.
         name: &'static str,
+        /// What is wrong with it.
+        problem: &'static str,
     },
     /// `NAME_FILE` names a file that cannot be read.
     #[error("{name}_FILE: cannot read {}", path.display())]
@@ -51,6 +53,15 @@ pub enum Error {
         /// The read error.
         #[source]
         source: std::io::Error,
+    },
+    /// The value is not an address with a port.
+    #[error("{name}: use host:port, e.g. 127.0.0.1:9000")]
+    Address {
+        /// The variable.
+        name: &'static str,
+        /// The parse error.
+        #[source]
+        source: std::net::AddrParseError,
     },
     /// The value is set but does not parse.
     #[error("{name}: {reason}")]
@@ -158,9 +169,10 @@ impl Config {
             Some(v) => LogFormat::parse(&v)
                 .ok_or(Error::Invalid { name: LOG_FORMAT, reason: "use pretty or json" })?,
         };
-        let metrics_addr = read(METRICS_ADDR)?.map(|v| v.parse()).transpose().map_err(|_| {
-            Error::Invalid { name: METRICS_ADDR, reason: "use host:port, e.g. 127.0.0.1:9000" }
-        })?;
+        let metrics_addr = read(METRICS_ADDR)?
+            .map(|v| v.parse())
+            .transpose()
+            .map_err(|source| Error::Address { name: METRICS_ADDR, source })?;
         Ok(Self {
             telemetry: Telemetry {
                 log_filter: read(LOG_FILTER)?.unwrap_or_else(|| "info".to_owned()),
@@ -189,7 +201,7 @@ fn read(
     get: &impl Fn(&str) -> Result<Option<String>, &'static str>,
     name: &'static str,
 ) -> Result<Option<String>, Error> {
-    let get = |key: &str| get(key).map_err(|_| Error::NotUnicode { name });
+    let get = |key: &str| get(key).map_err(|problem| Error::Unusable { name, problem });
     let value = get(name)?.filter(|v| !v.is_empty());
     let file = get(&format!("{name}{FILE_SUFFIX}"))?.filter(|v| !v.is_empty());
     match (value, file) {
@@ -265,7 +277,8 @@ mod tests {
         let e = from(&[(LOG_FORMAT, "xml")]).unwrap_err();
         assert_eq!(e.to_string(), "LOG_FORMAT: use pretty or json");
         let e = from(&[(METRICS_ADDR, "nine thousand")]).unwrap_err();
-        assert!(matches!(e, Error::Invalid { name: METRICS_ADDR, .. }), "{e}");
+        assert_eq!(e.to_string(), "METRICS_ADDR: use host:port, e.g. 127.0.0.1:9000");
+        assert!(std::error::Error::source(&e).is_some());
     }
 
     #[test]

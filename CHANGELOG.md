@@ -1,6 +1,23 @@
 # Changelog
 
 ## Unreleased
+### Fixes from the template audit
+- Seven new lints, errors in every project: `let_underscore_must_use`, `unused_result_ok`, `map_err_ignore`, `string_slice`, `unreachable`, `print_stdout`, `print_stderr`. **Expect hits after `copier update`:** run `just debt`, then pay them off. Add `allow-print-in-tests = true` to your `clippy.toml`.
+- `crates/invariant` (new projects; in an older one copy the folder from `template/` and add its row to `docs/shared-modules.md`): `must`, `item`, `item_mut` and `fit` stop the program when a value only a bug could make missing is missing. The rules say when to use it, when to return an error and when to handle the `None`.
+- `clippy.multiple_crate_versions` is off: `just deny` already reports duplicates as a warning, and most dependency trees have one.
+- `rust-starter-advisories.yml`: a daily check of `Cargo.lock` against new security advisories, on the light runner. `copier update` adds it. A project with a private git dependency sets the repository variable `PRIVATE_GIT_URL` and the secret `PRIVATE_GIT_KEY`, or the job cannot read the dependency tree; `rust-starter.yml` now reads the same two.
+- **A private repo with no `RUNNER_HEAVY` or `RUNNER_LIGHT` now fails before any machine starts,** with a message that names the variable, instead of using paid minutes. To pay on purpose, set the variable to `"ubuntu-latest"`, quotes included.
+- The nightly keeps the inputs fuzzing found, uses tools the runner already has, and can fetch a private git dependency (same variable and secret). `mutants` never uses `sr-target`, which could leave a mutated build behind.
+- Docker jobs that run at once on one machine no longer share an image, a compose project or a builder, and remove what they made.
+- New gates in `just check`: `workflows` (actionlint, and every action in your own workflows pinned to a commit SHA), `modules` (each library crate has a row in `docs/shared-modules.md`) and `log-fields` (no log field named like a secret). **Expect hits after `copier update`.**
+- `rust-toolchain.toml` pins a release and Dependabot moves it. Yours is project-owned: pin it too, and add the `rust-toolchain` entry to your `.github/dependabot.yml`.
+- `.config/nextest.toml` (project-owned, written when missing): a hanging test is stopped after 5 minutes. `.editorconfig` too.
+- `lint_also` in `justfile`: more feature sets for `lint`, `doc` and `msrv`, for features that exclude each other. `lint_changed_features`: what the Claude Code hook lints with.
+- New CI job `guards`: fails when a template-owned file differs from the starter, your own recipe replaces a gate, `justfile` sets `SKIP_GATES` or changes how every gate runs (e.g. `set shell`), a new `allow` or advisory ignore has no reason, or a debt count rose. Exceptions go in the new project-owned `guards.toml`, with a reason. **Upgrade:** list `.github/workflows/rust-starter.yml` there if you pass your own inputs, each gate you replace (e.g. `test`, `cover`) and a `set shell` in your `justfile`. Add the `ignore` entry for the starter to your `.github/dependabot.yml`, or its weekly pull request moves the workflow pin and fails. Require `rust / guards` if you require checks.
+- `just setup-repo`: sets `RUNNER_HEAVY` and `RUNNER_LIGHT`, installs the hooks, says whether anything blocks a red merge. It prints the change and asks first. `just setup` lists missing tools.
+- `require-checks.sh` says when GitHub offers no merge protection (a private repo on a free plan) instead of "already has a ruleset". `--status` only reports.
+- The lint hook also runs on SubagentStop. **Upgrade:** `.claude/settings.json` is yours, so copy the entry from the template.
+- Rules: work is done when CI is green on the last commit, not after a local run. New `docs/starter/ci.md`; new skill `test-database`.
 ### Faster CI and hooks
 - The tests run once per pull request. The new `test` job (it replaces `coverage`) runs `just cover`: nextest and the doctests in one instrumented build, then the coverage floor. `check` runs every other gate and builds no tests. `test` also runs on main.
 - `just cover` now runs the doctests too (`just cover-doc`), against the build it just made.

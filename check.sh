@@ -10,7 +10,7 @@ actionlint "$here"/.github/workflows/*.yml
 jq -e . "$here"/.claude-plugin/marketplace.json "$here"/plugin/.claude-plugin/plugin.json >/dev/null
 die() { echo "FAIL: $*" >&2; exit 1; }
 export CI=true # the renders below have no git hooks installed; 6a unsets it to test that check
-unpinned() { grep -HnE '^\s*(- )?uses:' "$@" | grep -vE 'uses: \./|@[0-9a-f]{40}( |$)'; }
+pins="$here/template/.config/scripts/workflows-check.sh"
 grep -q 'extend-identifiers' "$here/README.md" || die "README must point adopters at extend-identifiers, not extend-words, for a typos baseline"
 
 uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$here" "$out"
@@ -41,9 +41,22 @@ new_crate() { # a crate that depends on config and never uses it
 }
 
 echo "== workflows: every action and the shared workflow pinned to a commit SHA"
-unpinned "$here"/.github/workflows/*.yml .github/workflows/*.yml && die "unpinned action"
-printf '    steps:\n      - uses: Swatinem/rust-cache@v2\n' > "$log.yml"
-unpinned "$log.yml" >/dev/null || die "the pin check accepted a tag"
+for d in "$here" "$out"; do "$pins" "$d" || die "unpinned action or invalid workflow in $d"; done
+wf="$stub/wf" && mkdir -p "$wf/.github/workflows" "$wf/.github/actions/a"
+workflow() { printf 'on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n%s\n' "$1" > "$wf/.github/workflows/a.yml"; }
+sha40=3d3c42e5aac5ba805825da76410c181273ba90b1
+printf 'runs:\n  using: composite\n  steps:\n    - uses: "actions/cache@%s"\n' $sha40 > "$wf/.github/actions/a/action.yml"
+workflow "      - uses: actions/checkout@$sha40 # v7"$'\n      - uses: ./.github/actions/a'
+printf 'name: a\ndescription: a\n' >> "$wf/.github/actions/a/action.yml"
+"$pins" "$wf" || die "the workflow check refused pinned and local actions"
+for bad in actions/checkout@v7 "'actions/checkout@main'" docker://alpine:3 actions/checkout; do
+  workflow "      - uses: $bad"
+  rejects "pin these to a commit SHA" "$pins" "$wf"
+done
+workflow $'      - run: echo ${{ nope.x }}'
+rejects 'undefined variable "nope"' "$pins" "$wf"
+workflow '      - run: echo'; sed -i 's/@[0-9a-f]*/@v4/' "$wf/.github/actions/a/action.yml"
+rejects "actions/a/action.yml" "$pins" "$wf"
 echo "ok: all pinned; the check rejects a tag"
 
 echo "== workflows: the private git step keeps the key in ssh-agent, fails closed and rewrites one URL"
@@ -82,7 +95,7 @@ done
 [[ $saves == 3 ]] || die "check, test and msrv should each save a cache, found $saves saves"
 [[ $(yq 'explode(.) | .jobs[].steps[] | select(.run // "" | test("cache-strip-private")) | .env.KEEP_GIT_CRATES' "$ci" | sort -u) == "\${{ github.event.repository.private }}" ]] \
   || die "only a private repo may keep git dependencies in its cache"
-# rust-toolchain.toml says stable: without the rustc version a new release hits the old key, rebuilds
+# rust-toolchain.toml can say stable: without the rustc version a new release hits the old key, rebuilds
 # everything and never saves. Cargo.toml holds rust-version, msrv's toolchain.
 for job in check test msrv; do
   key=$(yq "explode(.) | .jobs.$job.steps[] | select(.uses // \"\" | test(\"cache/restore\")) | .with.key" "$ci")
@@ -299,19 +312,33 @@ echo "ok: rust-ci.yml saves from main only, after the stripper; the stripper kee
 echo "== workflows: one runner setting per class (heavy, light), never our own runners for forks"
 [[ $(grep -cF 'runs-on: &heavy' "$ci") == 1 && $(grep -cF 'runs-on: &light' "$ci") == 1 && $(grep -cE 'runs-on: [^*]' "$ci") == 2 ]] \
   || die "rust-ci.yml must write each runner expression once (YAML anchors &heavy and &light), not per job"
-for job in $(yq '.jobs | keys | .[]' "$ci"); do
-  case $job in check | test | msrv | docker) class=heavy ;; *) class=light ;; esac
-  # Not head.repo.fork: head.repo is null once the fork is deleted, and null would pick our runners.
-  [[ $(yq "explode(.) | .jobs.$job.runs-on" "$ci") == "\${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-$class || '\"ubuntu-latest\"') }}" ]] \
-    || die "rust-ci.yml job $job does not take its runner from inputs.runs-on-$class with the fork guard"
+nightly="$here/.github/workflows/rust-nightly.yml" advisories="$here/.github/workflows/rust-advisories.yml"
+# One expression for every reusable job, but for the class. A job with another one is a bug: it would
+# ignore the project's runners, or run on paid machines because nobody set them.
+for f in "$ci" "$nightly" "$advisories"; do
+  for job in $(yq '.jobs | keys | .[]' "$f"); do
+    case $job in check | test | msrv | docker | fuzz | mutants) class=heavy ;; *) class=light ;; esac
+    got=$(yq "explode(.) | .jobs.$job.runs-on" "$f") where="$(basename "$f") job $job"
+    # Not head.repo.fork: head.repo is null once the fork is deleted, and null would pick our runners.
+    [[ $got == *" || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-$class || '\"ubuntu-latest\"') }}" ]] \
+      || die "$where does not take its runner from inputs.runs-on-$class with the fork guard"
+    [[ $got == "\${{ (github.event.repository.private || !github.event.repository) && inputs.runs-on-$class == '' && format(format('RUNNER_${class^^} is not set."*" {0}', '{9}'), '') || "* ]] \
+      || die "$where does not stop a private repo that has no RUNNER_${class^^}"
+  done
 done
-# Every reusable job has a class: a job with no class is a bug (it would ignore the project's runners).
-nightly="$here/.github/workflows/rust-nightly.yml"
-for job in $(yq '.jobs | keys | .[]' "$nightly"); do
-  [[ $(yq "explode(.) | .jobs.$job.runs-on" "$nightly") == "\${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-heavy || '\"ubuntu-latest\"') }}" ]] \
-    || die "rust-nightly.yml job $job does not take its runner from inputs.runs-on-heavy"
+for v in IMAGE_TAG COMPOSE_PROJECT_NAME; do
+  [[ $(yq ".jobs.docker.env.$v" "$ci") == *github.run_id*github.run_attempt* ]] || die "the docker job's $v is shared with other runs on the same machine"
 done
-echo "ok: build jobs run on inputs.runs-on-heavy, the rest on inputs.runs-on-light, forks on ubuntu-latest; nightly jobs are heavy"
+[[ $(yq '.jobs.docker.steps[] | select(.with.load) | .with | .builder + .cache-from + .cache-to' "$ci") == *steps.buildx.outputs.name*"environment != 'self-hosted'"*"environment != 'self-hosted'"* ]] \
+  || die "the docker job uses a shared builder, or GitHub's cache on your own machine"
+echo "ok: heavy and light jobs take their runner from their input, forks from GitHub; a private repo with no runner set stops before a machine starts"
+for f in "$nightly" "$advisories"; do
+  while read -r run; do
+    [[ $(yq "explode(.) | .jobs.$run.steps[] | select(.env.KEY) | .run" "$f") == "$step" ]] || die "$(basename "$f") job $run lacks rust-ci.yml's private git step"
+    [[ $(yq "explode(.) | .jobs.$run.steps[] | select(.id == \"tools\") | .run" "$f") == "$missing" ]] || die "$(basename "$f") job $run lacks rust-ci.yml's tools step"
+  done < <(yq '.jobs | keys | .[]' "$f")
+done
+echo "ok: the scheduled jobs prepare the runner as rust-ci.yml does"
 # Public and network-neutral: a project's CI profile (runners, mirrors, caches) lives in the
 # project and reaches these workflows only as inputs. No LAN address or LAN_* variable here.
 lan=$(git -C "$here" ls-files -z | grep -zv -e '\.md$' -e '^check\.sh$' | (cd "$here" && xargs -0 grep -nIE '10\.0\.20\.[0-9]|(^|[^A-Za-z0-9_])LAN_[A-Z]' --)) \
@@ -319,7 +346,7 @@ lan=$(git -C "$here" ls-files -z | grep -zv -e '\.md$' -e '^check\.sh$' | (cd "$
 echo "ok: no LAN address or LAN_* variable in the starter"
 min=$(sed -n 's/^_min_copier_version: "\(.*\)"/\1/p' "$here/copier.yml")
 uvx "copier@$min" copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$here" "$out.old"
-unpinned "$out.old"/.github/workflows/rust-starter*.yml && die "copier $min does not pin the shared workflow"
+"$pins" "$out.old" || die "copier $min does not pin the shared workflow"
 mv "$out.old" "$out.min"
 echo "ok: the declared minimum copier ($min) pins the shared workflow"
 jq -e '.permissions.deny | index("Bash(LEFTHOOK=0 *)") and index("Bash(git -c core.hooksPath*)") and index("Read(./.env.local)")' .claude/settings.json >/dev/null \
@@ -327,6 +354,8 @@ jq -e '.permissions.deny | index("Bash(LEFTHOOK=0 *)") and index("Bash(git -c co
 jq -e '.enabledPlugins["rust-kit@rust-starter"]' .claude/settings.json >/dev/null || die "a new project should enable the plugin"
 grep -qF "group: \${{ github.workflow }}-\${{ github.ref }}" .github/workflows/rust-starter.yml \
   || die "the concurrency group must carry the workflow name, apart from the project's own workflows"
+[[ $(jq -c '.hooks.SubagentStop' .claude/settings.json) == "$(jq -c '.hooks.Stop' .claude/settings.json)" && $(jq -r '.hooks.SubagentStop[0].hooks[0].command' .claude/settings.json) == *lint-changed.sh ]] \
+  || die "the lint hook must run when a subagent stops too: subagents make most edits"
 echo "ok: settings deny bypasses and .env.local reads; the CI concurrency group is per workflow"
 actionlint .github/workflows/rust-starter*.yml
 grep -qF "skip-gates: \${{ vars.RUST_STARTER_SKIP_GATES }}" .github/workflows/rust-starter.yml \
@@ -336,6 +365,11 @@ grep -qF "skip-gates: \${{ vars.RUST_STARTER_SKIP_GATES }}" .github/workflows/ru
   || die "the project workflow does not pass the runners from RUNNER_HEAVY and RUNNER_LIGHT"
 grep -qF "runs-on-heavy: \${{ vars.RUNNER_HEAVY }}" .github/workflows/rust-starter-nightly.yml \
   || die "the nightly workflow does not pass runs-on-heavy from RUNNER_HEAVY"
+grep -qF "runs-on-light: \${{ vars.RUNNER_LIGHT }}" .github/workflows/rust-starter-advisories.yml \
+  || die "the advisories workflow does not pass runs-on-light from RUNNER_LIGHT"
+for f in .github/workflows/rust-starter*.yml; do
+  { grep -qF "private_git_key: \${{ secrets.PRIVATE_GIT_KEY }}" "$f" && grep -qF "private_git_url: \${{ vars.PRIVATE_GIT_URL }}" "$f"; } || die "$f does not pass the private git dependency"
+done
 echo "ok: the rendered workflows lint clean and pass skip-gates"
 
 echo "== required checks only on a new repo"
@@ -345,7 +379,21 @@ cat > "$stub/gh" <<'GH'
 case "$*" in
   *"--jq .created_at"*) echo "$GH_CREATED" ;;
   *"--jq .default_branch"*) echo main ;;
-  *"/rulesets --jq length"*) echo "$GH_RULESETS" ;;
+  *"/rulesets --jq length"*)
+    case $GH_RULESETS in
+      free) echo '{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature.","status":"403"}'
+        echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1 ;;
+      down) echo "gh: Service Unavailable (HTTP 503)" >&2; exit 1 ;;
+      *) echo "$GH_RULESETS" ;;
+    esac ;;
+  *"repos/demo/app --jq .private"*) echo "$GH_PRIVATE" ;;
+  *"-X "* | "variable set "*) echo "$*" >> "$GH_CALLS" ;;
+  *"/organization-variables?"*)
+    [[ -n ${GH_ORG_RUNNER:-} ]] || { echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; }
+    echo "$GH_ORG_RUNNER" ;;
+  *"/actions/variables/RUNNER_"*)
+    v="GH_${2##*/}"; [[ -n ${!v:-} ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    echo "${!v}" ;;
   *"/protection"*)
     case $GH_PROTECTED in
       1) echo '{}' ;;
@@ -366,7 +414,16 @@ GH_CREATED=2020-01-01T00:00:00Z GH_RULESETS=0 GH_PROTECTED=0 PATH=$stub:$PATH re
 GH_CREATED=$gh_now GH_RULESETS=1 GH_PROTECTED=0 PATH=$stub:$PATH rejects "already has a ruleset" $req demo/app --dry-run
 GH_CREATED=$gh_now GH_RULESETS=0 GH_PROTECTED=1 PATH=$stub:$PATH rejects "already has branch protection" $req demo/app --dry-run
 GH_CREATED=$gh_now GH_RULESETS=0 GH_PROTECTED=403 PATH=$stub:$PATH rejects "cannot read branch protection" $req demo/app --dry-run
-[[ $(required $req demo/app) == "rust / check,rust / test,rust / msrv,rust / commits,rust / secrets" ]] \
+# A private repo on a free plan: say so, and that nothing blocks a merge, not that a ruleset exists.
+for age in "$gh_now" 2020-01-01T00:00:00Z; do
+  GH_CREATED=$age GH_RULESETS=free GH_PROTECTED=0 PATH=$stub:$PATH rejects "Nothing on GitHub blocks a merge there" $req demo/app
+  if ! grep -q "does not offer rulesets" "$log" || grep -q "already has" "$log"; then cat "$log"; die "the free plan's 403 is misreported"; fi
+done
+GH_CREATED=$gh_now GH_RULESETS=down GH_PROTECTED=0 PATH=$stub:$PATH rejects "cannot read the rulesets" $req demo/app
+protection() { env GH_CREATED=2020-01-01T00:00:00Z GH_RULESETS="$1" GH_PROTECTED="$2" PATH="$stub:$PATH" $req demo/app --status 2>&1; }
+[[ $(protection free 0) == *"Nothing on GitHub blocks a merge"* && $(protection 0 0) == *"Nothing on GitHub blocks a merge"* \
+  && $(protection 1 0) == *"has a ruleset or branch protection"* && $(protection 0 1) == *"has a ruleset or branch protection"* ]] || die "--status misreports merge protection"
+[[ $(required $req demo/app) == "rust / check,rust / test,rust / msrv,rust / commits,rust / secrets,rust / guards" ]] \
   || die "require-checks would not require every rust-ci.yml job: $(required $req demo/app)"
 for j in $(required $req demo/app | tr ',' '\n' | sed 's#^rust / ##'); do
   grep -q "^  $j:$" "$here/.github/workflows/rust-ci.yml" || die "require-checks requires $j, which rust-ci.yml does not have"
@@ -374,7 +431,124 @@ done
 while read -r j; do
   [[ $j == docker || ,$(required $req demo/app), == *",rust / $j,"* ]] || die "rust-ci.yml job $j is not required by require-checks.sh"
 done < <(sed -nE '/^jobs:/,$ s/^  ([a-z-]+):$/\1/p' "$here/.github/workflows/rust-ci.yml")
-echo "ok: on a new repo it requires rust / check, test, msrv, commits and secrets; it refuses an old or protected repo"
+echo "ok: on a new repo it requires rust / check, test, msrv, commits, secrets and guards; it refuses an old or protected repo, and says when GitHub offers no protection"
+
+echo "== setup-repo prints its plan, asks, then sets the runner variables"
+calls="$stub/calls"
+setup_repo() { # setup_repo ANSWER PRIVATE HEAVY LIGHT [ARG...]: the repo has these; its calls that change something go to $calls
+  local answer=$1 private=$2 h=$3 l=$4; shift 4; : > "$calls"
+  env -u CI GH_CALLS="$calls" GH_PRIVATE="$private" GH_RUNNER_HEAVY="$h" GH_RUNNER_LIGHT="$l" GH_RULESETS=free GH_PROTECTED=0 PATH="$stub:$PATH" \
+    just setup-repo demo/app "$@" <<<"$answer"
+}
+own='["self-hosted","heavy"]'
+rejects "is private and has no runner set" setup_repo y true "" ""
+rejects "nothing changed" setup_repo n true "" "" --heavy "$own"
+grep -qF "RUNNER_HEAVY: not set -> $own" "$log" || { cat "$log"; die "setup-repo did not print what it would change"; }
+rejects "nothing changed" setup_repo "" true "" "" --heavy "$own"
+rejects "is not a runner as JSON" setup_repo y true "" "" --heavy ubuntu-latest
+[[ ! -s $calls && ! -e .git/hooks/pre-commit ]] || die "setup-repo changed something without a yes: $(cat "$calls")"
+says "cost money on a private repo" setup_repo y true "" "$own" --heavy '"ubuntu-latest"' || { cat "$log"; die "setup-repo does not say that GitHub's machines cost money"; }
+grep -q "Nothing on GitHub blocks a merge" "$log" && [[ -e .git/hooks/pre-commit ]] || { cat "$log"; die "setup-repo did not install the hooks or report merge protection"; }
+[[ $(cat "$calls") == *'variable set RUNNER_HEAVY --repo demo/app --body "ubuntu-latest"'*'variable set RUNNER_LIGHT --repo demo/app --body "ubuntu-latest"'* ]] || die "setup-repo set the wrong variables: $(cat "$calls")"
+says "RUNNER_LIGHT: not set -> \"ubuntu-latest\"" setup_repo y false "" "" || { cat "$log"; die "a public repo should get ubuntu-latest"; }
+says "RUNNER_HEAVY stays" setup_repo y true "$own" "$own" || { cat "$log"; die "setup-repo did not keep what is set"; }
+[[ ! -s $calls ]] || die "setup-repo wrote a variable that was already right"
+GH_ORG_RUNNER=$own says "RUNNER_HEAVY stays" setup_repo y true "" "" || { cat "$log"; die "setup-repo does not see a runner the organization sets"; }
+lefthook uninstall >/dev/null 2>&1; rm -f .git/hooks/{pre-commit,pre-push,commit-msg}
+echo "ok: setup-repo changes nothing without a yes, names the cost, sets both variables, installs the hooks, reports merge protection"
+
+echo "== guards: a project that loosened what checks it"
+guard="$here/template/.config/scripts/guards-check.py" render="$stub/render"
+git clone -q "$out" "$render"
+guards() { uv run -q --no-project --python '>=3.11' "$guard" . "$render" "$@"; }
+guards "$init" || die "the guards refused a fresh project"
+echo '# mine' >> .config/scripts/typos.sh
+rejects ".config/scripts/typos.sh is template-owned and differs" guards
+printf '[files]\n".config/scripts/typos.sh" = ""\n' > guards.toml
+rejects "needs a reason in words" guards
+printf '[files]\n".config/scripts/typos.sh" = "our spelling tool needs another flag"\n' > guards.toml
+guards || die "a listed file with a reason was refused"
+printf '[file]\nx = "a real reason"\n' > guards.toml
+rejects "unknown table" guards; reset "$init"
+rm .claude/hooks/lint-changed.sh; rejects "lint-changed.sh is template-owned and is missing" guards; reset "$init"
+rm .github/workflows/rust-starter-nightly.yml; guards || die "a deleted nightly workflow was refused"; reset "$init"
+sed -i 's/period = "60s"/period = "90s"/' .config/nextest.toml; guards || die "a project-owned file in .config/ was refused"; reset "$init"
+printf '[files]\n".github/workflows/rust-starter.yml" = "passes our own inputs"\n' > guards.toml
+sed -i 's/^    with:$/&\n      coverage-floor: 90/' .github/workflows/rust-starter.yml
+guards || die "a listed workflow with its own inputs was refused"
+sed -i -E 's/@[0-9a-f]{40}/@0123456789012345678901234567890123456789/' .github/workflows/rust-starter.yml
+rejects "line must stay" guards; reset "$init"
+for body in 'true' '@echo skipped' 'cargo clippy || true' '-cargo clippy' '# later' $'#!/bin/sh\n    set -e\n    exit 0'; do
+  printf '\nlint:\n    %s\n' "$body" >> project.just
+  rejects "recipe .lint. replaces" guards; reset "$init"
+done
+for body in 'cargo check' 'cargo clippy; true' 'cargo clippy || echo no'; do
+  printf '\nlint:\n    %s\n' "$body" >> justfile; rejects "recipe .lint. replaces" guards; reset "$init"
+done
+printf '\nlint: nop\nnop:\n    true\n' >> justfile; rejects "recipe .lint. replaces" guards; reset "$init"
+printf '\ncheck:\n    just typos\n' >> justfile; rejects "recipe .check. replaces" guards; reset "$init"
+printf '\ncover-doc features="":\n    true\n' >> justfile; rejects "recipe .cover-doc. replaces" guards; reset "$init"
+printf '\nexport SKIP_GATES := "lint,deny"\n' >> justfile; rejects "sets SKIP_GATES" guards; reset "$init"
+# The starter's recipe word for word, run by something else.
+printf "\n[script('true')]\ntypos:\n    typos\n" >> justfile; rejects "recipe .typos. replaces" guards; reset "$init"
+for set in 'shell := ["true"]' 'working-directory := "docs"' 'no-cd' 'default-script' 'dotenv-override'; do
+  printf '\nset %s\n' "$set" >> justfile; rejects "sets .${set%% *}., which changes how every gate runs" guards; reset "$init"
+done
+printf '\nset shell := ["bash", "-uc"]\nset dotenv-load\n' >> justfile
+printf '[settings]\nshell = "our own recipes use arrays"\n' > guards.toml; guards || die "a listed setting was refused"; reset "$init"
+printf '\nlint:\n    true\n' >> justfile; rejects "recipe .lint. replaces" guards
+printf '[recipes]\nlint = "this repo has no Rust yet"\n' > guards.toml; guards || die "a listed recipe was refused"; reset "$init"
+printf '\ntest: fmt-check\ncover base="x" floor="1":\n    cargo nextest run -p config\n' >> project.just; rejects "recipe .cover. replaces" guards
+printf '[recipes]\ntest = "formatting only, for now"\ncover = "one crate, the rest needs a server"\n' > guards.toml
+guards || die "listed overrides were refused"; reset "$init"
+printf '\ntest_features := "--features fast"\nmine: lint\n    true\n' >> justfile; guards || die "the project's own recipe or variable was refused"; reset "$init"
+rejects "cannot compare with origin/nowhere" guards origin/nowhere
+for line in "clippy.unwrap_used = 'allow'" 'clippy.unwrap_used = { priority = 1, level = "allow" }' 'clippy.unwrap_used.level = "allow"'; do
+  echo "$line" >> lints.toml; rejects "new clippy.unwrap_used = \"allow\" needs a reason" guards "$init"; reset "$init"
+done
+echo 'clippy.unwrap_used = "allow"' >> lints.toml
+rejects "new clippy.unwrap_used = \"allow\" needs a reason" guards "$init"
+sed -i 's/^clippy.unwrap_used.*/& # 12/' lints.toml; rejects "needs a reason" guards "$init"
+sed -i 's/ # 12$/ # 12 old parser, being replaced/' lints.toml
+guards "$init" || die "an allow with a reason was refused"
+commit "feat: debt"; sed -i 's/ # 12 / # 13 /' lints.toml; rejects "Debt only goes down" guards HEAD
+sed -i 's/ # 13 .*//' lints.toml; rejects "Debt only goes down" guards HEAD
+sed -i '/unwrap_used/s/$/ # 3/' lints.toml; guards HEAD || die "a debt count that fell was refused"; reset "$init"
+# An update that brings a new lint: `just debt` writes counts only, and that is its reason.
+sed -i '/^clippy.string_slice/d' .config/lints.toml && commit "feat: older starter"; older=$(git rev-parse HEAD); git checkout -q "$init" -- .config
+echo 'clippy.string_slice = "allow" # 4' >> lints.toml; guards "$older" || die "debt for a lint the update brought was refused"
+rejects "needs a reason" guards "$init"; reset "$init"
+# main paid debt off after this branch left it: that is not this branch's debt growing.
+echo 'clippy.unwrap_used = "allow" # 5' >> lints.toml; commit "feat: debt"; left=$(git rev-parse HEAD)
+sed -i 's/ # 5$/ # 2/' lints.toml; commit "fix: debt"; moved=$(git rev-parse HEAD); reset "$left"; commit "feat: branch"
+guards "$moved" || die "a base that moved on was read as this branch's debt growing"; reset "$init"
+printf '\n[advisories]\nignore = ["RUSTSEC-2021-0003"]\n' >> deny.toml; rejects "ignore of RUSTSEC-2021-0003 needs a reason" guards "$init"
+rejects 'add: yanked = "deny"' guards "$init"; sed -i 's/^\[advisories\]$/&\nyanked = "deny"/' deny.toml
+sed -i 's/^ignore = .*/ignore = [{ id = "RUSTSEC-2021-0003", reason = "we never call that function" }]/' deny.toml
+guards "$init" || die "an ignore with a reason was refused"; reset "$init"
+# The job: the commit it renders must be on the starter's main branch.
+gstep=$(yq '.jobs.guards.steps[] | select(.id == "guards") | .run' "$ci")
+# From a clean clone, as in 7a: a copy from a dirty tree records a commit that is nowhere.
+side="$stub/side" && git clone -q "$here" "$side" 2>/dev/null
+uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$side" "$stub/guarded"
+(
+  cd "$stub/guarded" && git init -q -b main && commit "feat: init"
+  first=$(git rev-parse HEAD)
+  guard_job() { env STARTER="$side" ANY_COMMIT="$1" BASE="" bash --noprofile --norc -eo pipefail -c "$gstep"; }
+  guard_job true || die "the guards job refused a fresh project"
+  # copier quotes a commit id that is all digits.
+  sed -i -E "s/^_commit: (.*)/_commit: '\1'/" .copier-answers.yml; guard_job true || die "the guards job refused a quoted _commit"; reset "$first"
+  echo '# mine' >> .config/jscpd.json; rejects "jscpd.json is template-owned" guard_job true; reset "$first"
+  sed -i 's/^_commit: .*/_commit: 0123456789/' .copier-answers.yml; rejects "the starter has no commit" guard_job true
+  sed -i 's/^_commit: .*/_commit: --help/' .copier-answers.yml; rejects "has no _commit" guard_job true; reset "$first"
+  # A commit on another branch: the starter's own main is one commit behind it.
+  git -C "$side" checkout -q -B main && git -C "$side" checkout -q -b off
+  (cd "$side" && commit "feat: not merged") && off=$(git -C "$side" rev-parse HEAD) && git -C "$side" checkout -q main
+  guard_job false || die "the guards job refused a commit on the starter's main branch"
+  sed -i "s/^_commit: .*/_commit: $off/" .copier-answers.yml
+  rejects "is not on the starter's main branch" guard_job false
+)
+echo "ok: template-owned files, replaced gates, unexplained allows and ignores, and rising debt fail; a reason in guards.toml lets one pass"
 
 echo "== retired template paths: copier update would delete them, even a project's own ci.yml"
 outputs() { git -C "$here" ls-tree -r --name-only "$1" -- template | sed -e 's#^template/##' -e 's#\.jinja$##' | sort -u; }
@@ -393,6 +567,10 @@ grep -q 'config::VARS' docs/starter/rules.md || die "a new project's rules lost 
 
 [[ -f .github/workflows/rust-starter-nightly.yml ]] || die "a new project lacks the nightly workflow"
 git ls-files --error-unmatch fuzz/Cargo.lock >/dev/null || die "fuzz/Cargo.lock is not committed (nightly fuzzing would float)"
+grep -qE '^channel = "[0-9]+\.[0-9]+\.[0-9]+"$' rust-toolchain.toml || die "rust-toolchain.toml must pin one release, not a channel"
+[[ $(yq '.updates[] | select(.package-ecosystem == "github-actions") | .ignore[0].dependency-name' .github/dependabot.yml) == 'Rasbandit/rust-starter*' ]] \
+  || die "Dependabot would move the starter's workflows to a commit the guards job refuses"
+grep -q 'package-ecosystem: rust-toolchain' .github/dependabot.yml || die "nothing would move the pinned toolchain"
 echo "== clean project passes every gate"
 just check
 just secrets
@@ -428,10 +606,64 @@ echo "== 3 shared-module ban"
 fn_bad $'/// Home.\n#[must_use]\npub fn home() -> Option<String> {\n    std::env::var("HOME").ok()\n}' crates/config/src/lib.rs
 rejects 'disallowed method' just lint; reset "$init"
 
+echo "== 3a failures nobody would see: dropped errors, panics by another name, prints"
+silent() { # silent LINT BODY: a function with BODY fails just lint, on LINT
+  fn_bad "$(printf '/// Bad.\n#[must_use]\npub fn bad(text: &str) -> usize {\n%s\n    text.len()\n}' "$2")" crates/config/src/lib.rs
+  rejects "clippy::${1//_/[-_]}" cargo clippy -p config --locked --message-format=json; reset "$init"
+}
+silent let_underscore_must_use '    let _ = std::fs::remove_file(text);'
+silent unused_result_ok '    std::fs::remove_file(text).ok();'
+silent string_slice '    assert_eq!(&text[..1], "a");'
+silent unreachable '    if text.is_empty() { unreachable!("never") }'
+silent print_stdout '    println!("{text}");'
+silent print_stderr '    eprintln!("{text}");'
+silent map_err_ignore '    let n: Result<u8, std::fmt::Error> = text.parse().map_err(|_| std::fmt::Error);
+    if n.is_err() { return 0; }'
+fn_bad $'#[cfg(test)]\nmod prints {\n    #[test]\n    fn shows() {\n        println!("in a test");\n    }\n}' crates/config/src/lib.rs
+just lint || die "a print in a test failed just lint"
+if grep -rnE '#!?\[(allow|expect)' crates/invariant; then die "crates/invariant needs an exception from a lint"; fi
+reset "$init"
+echo "ok: a dropped error, a hidden panic and a print fail; a print in a test passes; crates/invariant needs no exception"
+
+echo "== 3b every library crate has a row in the shared-modules table; no secret in a log field"
+new_crate
+rejects "crates/extra" just modules
+# In another cell or a longer name it is not its row.
+printf '| Extras | \x60crates/extra-fast\x60 | |\n' >> docs/shared-modules.md
+rejects "crates/extra" just modules
+printf '| Extra | \x60crates/extra\x60 | |\n' >> docs/shared-modules.md
+just modules || die "a crate with a row failed just modules"
+reset "$init"
+for bad in 'info!(password, "x")' 'warn!(user = 1, api_token = %t, "x")' 'error!("got {token:?}")' $'debug!(\n    a = f(b, (c)),\n    ?self.session_token,\n    "it ) broke"\n)'; do
+  printf 'fn f() {\n    tracing::%s;\n}\n' "$bad" > crates/app/src/leak.rs
+  rejects "leak.rs:2: " just log-fields
+done
+cat > crates/app/src/leak.rs <<'RS'
+fn f() {
+    info!(api_token_set = c.api_token.is_some(), "token");
+    // info!(password, "x");
+    info!(url = "http://x", token_len = token.len(), "{{token}} (secret, password)");
+    parse(token, '"', secret);
+    info!(kind = kind_of(token), "x");
+    info!(has_cookie = cookie.is_some(), is_secret, "x");
+    let x = "/* info!(password) */";
+}
+RS
+just log-fields || die "just log-fields refused a harmless log line"
+reset "$init"
+
 echo "== 4 errors: only binaries use anyhow"
 new_crate && sed -i 's/^config.workspace = true/config.workspace = true\nanyhow.workspace = true/' crates/extra/Cargo.toml
 cargo generate-lockfile -q --offline
 rejects "crate 'anyhow = .*' is explicitly banned" just deny; reset "$init"
+
+echo "== 4a security advisories, on their own (the daily job)"
+new_crate && sed -i 's/^config.workspace = true/remove_dir_all = "=0.5.3"/' crates/extra/Cargo.toml && cargo generate-lockfile -q
+rejects "RUSTSEC-2023-0018" just deny advisories; reset "$init"
+sed -i 's/^allow = \["Apache-2.0".*/allow = []/' .config/deny.toml
+rejects "licenses FAILED" just deny
+just deny advisories || die "the advisories check also judges licenses"
+reset "$init"
 
 echo "== 5 crate boundaries (only app and telemetry may depend on config)"
 sed -i 's/^deny = \[/deny = [{ crate = "config", wrappers = ["app", "telemetry"], reason = "demo" },/' deny.toml
@@ -655,9 +887,9 @@ cmp Cargo.toml Cargo.toml.want || die "just lints rewrote content above its bloc
 echo "ok: just lints keeps everything above its block, blank lines included"
 reset "$init"
 above() { awk -v t="$1" '/^\[workspace.dependencies\]/ { printf "%s\n\n", t } { print }' Cargo.toml > Cargo.new && mv Cargo.new Cargo.toml; }
-above $'[workspace.lints.rust]\nmissing_docs = "warn"\n[workspace.lints.clippy] # ours\nprint_stdout = "deny"'
+above $'[workspace.lints.rust]\nmissing_docs = "warn"\n[workspace.lints.clippy] # ours\nexit = "deny"'
 just lints && just lints-check
-grep -qx 'clippy.print_stdout = "deny"' lints.toml || die "just lints dropped a lint under a commented header"
+grep -qx 'clippy.exit = "deny"' lints.toml || die "just lints dropped a lint under a commented header"
 echo "ok: lints under a header with a comment move to lints.toml"
 reset "$init"
 above $'[workspace.lints.rust]\nunexpected_cfgs = { level = "warn", check-cfg = [\n  "cfg(x)",\n] }'
@@ -675,8 +907,8 @@ if grep -qE '^\[ *workspace\.lints\.' Cargo.toml; then die "just lints left a sp
 echo "ok: spaced headers and empty tables move or go; comments in a moved table are kept"
 reset "$init"
 echo 'rust.missing_docs = "deny"' >> lints.toml && just lints
-owned=(clippy.toml deny.toml lefthook.yml docs/shared-modules.md docs/brief.md crates/app/Cargo.toml AGENTS.md CLAUDE.md
-  justfile .gitignore rust-toolchain.toml rustfmt.toml .github/dependabot.yml .claude/settings.json .env.schema
+owned=(clippy.toml deny.toml guards.toml lefthook.yml docs/shared-modules.md docs/brief.md crates/app/Cargo.toml AGENTS.md CLAUDE.md
+  justfile .gitignore rust-toolchain.toml rustfmt.toml .editorconfig .config/nextest.toml .github/dependabot.yml .claude/settings.json .env.schema
   fuzz/Cargo.toml .cargo/mutants.toml)
 for f in "${owned[@]}"; do echo '# mine' >> "$f"; done
 echo '# local edit' | tee -a docs/starter/rules.md .config/{starter.just,lefthook.yml,lints.toml,deny.toml} >/dev/null
@@ -737,6 +969,7 @@ old="$out.old" && mkdir "$old"
   rejects "run 'just lints'" just lints-check
   just lints
   grep -q '^[a-z]' lints.toml && die "lints moved from the old Cargo.toml duplicate the template: $(cat lints.toml)"
+  just debt # the old sample crates predate some lints
   says 'deny: deny.toml replaces \[licenses\]' just deny || die "just deny did not say which tables deny.toml replaces"
   just check
   rejects "set rust-version" just msrv
@@ -817,6 +1050,9 @@ printf "\nlint_features := \"--features 'app/dhat-heap telemetry/otel'\"\n" >> j
 .config/scripts/lint-changed.sh --shared-all >"$log" 2>&1 \
   || { cat "$log"; die "lint-changed split a quoted lint_features unlike just lint"; }
 reset "$init"
+printf '\nlint_features := "--features no-such-feature"\nlint_changed_features := ""\n' >> justfile
+.config/scripts/lint-changed.sh --shared-all >"$log" 2>&1 || { cat "$log"; die "lint-changed ignores lint_changed_features"; }
+reset "$init"
 echo "ok: lint-changed uses the project's lint_features, quoted as just lint reads it"
 single="$out.old/single" && mkdir -p "$single/src" "$single/.config"
 cp -R .config/scripts "$single/.config/"
@@ -845,7 +1081,7 @@ grep -qx 'rustdoc.broken_intra_doc_links = "allow" # 1' lints.toml || { cat lint
 grep -q "WARNING clippy.fn_params_excessive_bools is tuned by 'max-fn-params-bools'" "$log" || { cat "$log"; die "no threshold warning"; }
 just lint 2>&1 | tee "$log" >/dev/null
 just doc
-rebuilt=$(grep -E '^\s*Checking ' "$log" | grep -vE 'Checking (app|config|telemetry) ' || true)
+rebuilt=$(grep -E '^\s*Checking ' "$log" | grep -vE 'Checking (app|config|invariant|telemetry) ' || true)
 [[ -z $rebuilt ]] || die "just lint rebuilt dependencies after just debt: $rebuilt"
 echo "ok: debt lists clippy, rustdoc and no-feature lints with counts, warns on threshold lints, rebuilds no dependency"
 reset "$init"
@@ -863,6 +1099,13 @@ printf '\n#[cfg(all(feature = "dev", feature = "staging"))]\ncompile_error!("pic
 rejects "pick one server" just msrv
 printf '\nlint_features := "--features config/staging"\n' >> justfile
 just msrv >"$log" 2>&1 || { cat "$log"; die "msrv ignores the project's lint_features"; }
+fn_bad $'#[cfg(feature = "dev")]\nfn only_in_dev() {}' crates/config/src/lib.rs
+just lint >"$log" 2>&1 || { cat "$log"; die "the staging build has no dev code"; }
+printf '\nlint_also := " ; -p config --features dev"\n' >> justfile
+rejects "only_in_dev" just lint
+grep -q 'cargo clippy  *-p config --features dev --all-targets' "$log" || die "lint_also did not name what it ran"
+says 'check  *-p config --features dev' just msrv || { cat "$log"; die "msrv ignores lint_also"; }
+says 'cargo doc  *-p config --features dev' just doc || { cat "$log"; die "doc ignores lint_also"; }
 reset "$init"
 echo "ok: msrv rejects newer APIs and builds with the project's lint_features"
 
@@ -898,6 +1141,11 @@ done
 says 'nextest.*--no-fail-fast' just -n cover || { cat "$log"; die "cover stops at the first failure"; }
 reset "$init"
 echo "ok: test_features in justfile replaces --all-features in test, cover and mutants; cover runs every test"
+
+echo "== 16a a test that hangs is stopped"
+fn_bad $'#[cfg(test)]\nmod hang {\n    #[test]\n    fn hangs() {\n        std::thread::sleep(std::time::Duration::from_secs(60));\n    }\n}' crates/config/src/lib.rs
+sed -i 's/period = "60s", terminate-after = 5/period = "1s", terminate-after = 2/' .config/nextest.toml
+rejects "TIMEOUT.*hangs" just test; reset "$init"
 
 echo "== 17 coverage floor on changed lines"
 git update-ref refs/remotes/origin/main HEAD

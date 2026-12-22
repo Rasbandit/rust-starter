@@ -53,8 +53,11 @@ _skip_if_exists:
   - /lints.toml
   - clippy.toml
   - /deny.toml
+  - guards.toml
   - rust-toolchain.toml
   - rustfmt.toml
+  - .editorconfig
+  - .config/nextest.toml
   - .gitignore
   - .env.schema
   - .github/dependabot.yml

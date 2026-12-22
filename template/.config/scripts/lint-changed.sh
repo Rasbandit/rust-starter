@@ -9,7 +9,7 @@
 # Without origin/main, --shared-all lints the whole workspace. Exits 1 when clippy fails.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-features=()
+features=() features_var=lint_changed_features
 # shellcheck source=SCRIPTDIR/lint-features.sh
 source .config/scripts/lint-features.sh
 # Without origin/main there is no branch to compare: --shared-all lints the workspace.

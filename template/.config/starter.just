@@ -11,6 +11,12 @@ test_features := "--all-features"
 # The feature flags `lint`, `doc`, `lint-changed`, `debt` and `msrv` build with. A project whose
 # features cannot all be on at once (two that exclude each other) sets its own, like `test_features`.
 lint_features := "--all-features"
+# More feature sets for `lint`, `doc` and `msrv`, `;` between them, each with its own packages: when
+# no single build covers all the code, e.g. "-p sdk --features dev; -p sdk --features staging".
+lint_also := ""
+# What the Claude Code hook lints with. It checks single crates (`-p`), where naming another
+# crate's feature is an error: a project whose lint_features does that sets this to "".
+lint_changed_features := lint_features
 
 default: check
 
@@ -22,6 +28,7 @@ setup:
     if p=$(git config core.hooksPath); then
       if .config/scripts/wiring-check.sh --hooks-path; then
         echo "core.hooksPath is '$p' and its hooks call the starter's scripts: nothing to install."
+        .config/scripts/tools-check.sh
         exit 0
       fi
       echo "core.hooksPath is set to '$p', so lefthook cannot install its hooks." >&2
@@ -29,7 +36,14 @@ setup:
       echo "or lefthook-local.yml, then run: git config --unset core.hooksPath && just setup" >&2
       exit 1
     fi
+    .config/scripts/tools-check.sh
     lefthook install
+
+# Where CI runs (RUNNER_HEAVY, RUNNER_LIGHT), the git hooks, and whether anything blocks a red merge.
+# Prints what it will change and asks first. See .config/scripts/setup-repo.sh for the options.
+[positional-arguments]
+setup-repo *args:
+    @.config/scripts/setup-repo.sh "$@"
 
 # Every gate runs, even after one fails; the failed ones are listed at the end. SKIP_GATES
 # (comma-separated, e.g. `lint,test`) skips gates the project's own CI already runs.
@@ -37,7 +51,7 @@ check:
     #!/usr/bin/env bash
     set -uo pipefail
     failed=()
-    for gate in wiring lints-check fmt-check lint test doc deny unused dup typos env-check docker-check; do
+    for gate in wiring lints-check workflows modules log-fields fmt-check lint test doc deny unused dup typos env-check docker-check; do
       if [[ ,${SKIP_GATES:-}, == *",$gate,"* ]]; then echo "== just $gate: skipped (SKIP_GATES)" >&2; continue; fi
       echo "== just $gate" >&2
       just "$gate" || failed+=("$gate")
@@ -47,6 +61,18 @@ check:
 # Project-owned files still wired to the starter (justfile import, rules link, .gitignore).
 wiring:
     .config/scripts/wiring-check.sh
+
+# The project's own GitHub workflows are valid, and their actions pinned to a commit SHA.
+workflows:
+    .config/scripts/workflows-check.sh
+
+# Every library crate has a row in docs/shared-modules.md.
+modules:
+    .config/scripts/modules-check.sh
+
+# No log field named like a secret.
+log-fields:
+    .config/scripts/log-fields-check.sh
 
 # Rewrite the Cargo.toml lint block from .config/lints.toml and lints.toml.
 lints:
@@ -62,9 +88,21 @@ debt:
 fmt-check:
     cargo fmt --all --check
 
-lint:
+lint: (_also "cargo clippy SET --all-targets --locked -- -D warnings")
     cargo clippy --workspace --all-targets {{lint_features}} --locked -- -D warnings
     cargo clippy --workspace --all-targets --locked -- -D warnings
+
+# CMD once for each feature set in `lint_also`, in place of the word SET.
+_also cmd:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    IFS=';' read -ra sets <<<{{quote(lint_also)}}
+    for set in "${sets[@]}"; do
+      [[ $set =~ [^[:space:]] ]] || continue
+      cmd={{quote(cmd)}}; cmd=${cmd/SET/$set}
+      echo "$cmd" >&2
+      eval "$cmd"
+    done
 
 # Clippy on the crates changed since the merge base with origin/main (the Claude Code Stop hook runs it).
 lint-changed *args:
@@ -77,16 +115,17 @@ test:
     cargo nextest run --workspace {{test_features}} --locked --no-tests=warn --no-fail-fast
     cargo test --doc --workspace {{test_features}} --locked
 
-doc:
+doc: (_also 'RUSTDOCFLAGS="-D warnings" cargo doc SET --no-deps --locked')
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps {{lint_features}} --locked
 
 # Licenses, advisories, sources, and crate boundaries (bans with wrappers).
-# A table in deny.toml replaces the same table in .config/deny.toml.
-deny:
+# A table in deny.toml replaces the same table in .config/deny.toml. `just deny advisories` runs one
+# of the checks (the daily CI job).
+deny *checks:
     mkdir -p target
     awk 'FILENAME == ARGV[1] { if (/^\[/) own[$0] = 1; next } /^\[/ { skip = ($0 in own); if (skip) print "deny: deny.toml replaces " $0 " from .config/deny.toml" > "/dev/stderr" } !skip' deny.toml .config/deny.toml > target/deny.toml
     cat deny.toml >> target/deny.toml
-    cargo deny --config target/deny.toml check
+    cargo deny --config target/deny.toml check {{checks}}
 
 # Unused dependencies. Unused code fails `lint` (dead_code, unreachable_pub).
 unused:
@@ -129,6 +168,7 @@ msrv:
     [[ -n $v ]] || { echo 'set rust-version in [workspace.package] of Cargo.toml' >&2; exit 1; }
     rustup toolchain install --profile minimal --no-self-update "$v"
     cargo "+$v" check --workspace --all-targets {{lint_features}} --locked
+    just _also "cargo +$v check SET --all-targets --locked"
 
 commits base head:
     .config/scripts/commit-msg.sh --range {{base}} {{head}}

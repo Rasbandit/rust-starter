@@ -1,0 +1,23 @@
+# Template-owned. Daily: does a dependency in Cargo.lock have a new security advisory?
+# The job lives in the starter: {{ starter_repo }}/.github/workflows/rust-advisories.yml.
+name: rust-starter-advisories
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+concurrency:
+  group: {% raw %}${{ github.workflow }}{% endraw %}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  rust:
+    uses: {{ starter_repo }}/.github/workflows/rust-advisories.yml@{{ _copier_conf.vcs_ref_hash }}
+    # A private git dependency: the repository variable PRIVATE_GIT_URL and the secret
+    # PRIVATE_GIT_KEY (docs/starter/ci.md). Without one, both are empty.
+    secrets:
+      private_git_key: {% raw %}${{ secrets.PRIVATE_GIT_KEY }}{% endraw %}
+    with:
+      private_git_url: {% raw %}${{ vars.PRIVATE_GIT_URL }}{% endraw %}
+      # Runner labels as JSON (repository variable RUNNER_LIGHT, docs/starter/ci.md).
+      runs-on-light: {% raw %}${{ vars.RUNNER_LIGHT }}{% endraw %}

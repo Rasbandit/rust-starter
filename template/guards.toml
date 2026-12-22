@@ -1,0 +1,9 @@
+# Project-owned: `copier update` never touches it. CI's `guards` job compares this project with the
+# starter; list here what may differ, each with the reason. Anyone reviewing reads this file first.
+#
+# [files]    template-owned files that must differ here
+# ".github/workflows/rust-starter.yml" = "raises coverage-floor to 90"
+# [recipes]  gates your own recipe replaces: say what yours still checks
+# test = "runs crate by crate, so features do not unify"
+# [settings] `set` lines in justfile that change how every gate runs
+# shell = "bash, so our own recipes can use arrays"

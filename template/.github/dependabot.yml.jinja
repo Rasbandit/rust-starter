@@ -7,6 +7,11 @@ updates:
     cooldown: { default-days: 3 }
     commit-message: { prefix: build, include: scope } # build(deps): bump ...
     groups: { cargo: { patterns: ["*"] } }
+  - package-ecosystem: rust-toolchain # rust-toolchain.toml
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 3 }
+    commit-message: { prefix: build, include: scope } # build(deps): bump ...
   - package-ecosystem: cargo
     directory: /fuzz # its own lockfile, so nightly fuzzing builds pinned versions
     schedule: { interval: weekly }
@@ -19,6 +24,8 @@ updates:
     cooldown: { default-days: 3 }
     commit-message: { prefix: build, include: scope } # build(deps): bump ...
     groups: { actions: { patterns: ["*"] } }
+    # `copier update` moves the starter's workflows; CI's guards job refuses any other commit.
+    ignore: [{ dependency-name: "{{ starter_repo }}*" }]
 {%- if docker %}
   # Base images, pinned by digest in the Dockerfile. When compose.yaml pulls an image of its own,
   # pin it by digest too and add a docker-compose entry like this one.

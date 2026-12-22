@@ -42,14 +42,15 @@ on:
       runs-on-heavy:
         description: >-
           Runner labels as JSON for the jobs that build Rust or images (check, test, msrv, docker),
-          e.g. '["self-hosted","heavy"]'; empty means ubuntu-latest. Pull requests whose code is not
+          e.g. '["self-hosted","heavy"]'; empty means ubuntu-latest on a public repo and
+          an error on a private one, before any machine starts. Pull requests whose code is not
           from this repo always run on ubuntu-latest, never on your own machines
         type: string
         default: ''
       runs-on-light:
         description: >-
           Runner labels as JSON for the jobs that build nothing (commits, secrets), e.g.
-          '["self-hosted","light"]'; empty means ubuntu-latest. Same fork rule
+          '["self-hosted","light"]'; empty: as above. Same fork rule
         type: string
         default: ''
 permissions:
@@ -63,13 +64,18 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
+  # `runs-on`: with no runner set, a private repo stops here. format() with a missing argument ({9})
+  # is an error that GitHub shows as the run's message, and the job never gets a machine (tried 2026-12-22;
+  # fromJSON of invalid text fails too, but hides the message). `schedule` events carry the repository too, with
+  # `private`; were it ever missing, the repo counts as private: a failed run is free, a machine may not be.
+  #
   # Every job starts at once: no job waits for another. Each decides in its first step whether the
   # pull request can change what it checks (scope), and takes its runner from an expression.
   #
   # check: every gate of `just check` but the tests. On a docs-only pull request only the gates that
   # read text (wiring, typos) run.
   check:
-    runs-on: &heavy ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-heavy || '"ubuntu-latest"') }}
+    runs-on: &heavy ${{ (github.event.repository.private || !github.event.repository) && inputs.runs-on-heavy == '' && format(format('RUNNER_HEAVY is not set. This repository is private, so GitHub machines cost money and no job was started. Run `just setup-repo`, or set the repository variable RUNNER_HEAVY to your runner labels as JSON, or to "ubuntu-latest" (with the quotes) to pay for minutes. {0}', '{9}'), '') || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-heavy || '"ubuntu-latest"') }}
     timeout-minutes: 30
     env:
       TOOLS: just cargo-deny typos cargo-shear
@@ -146,8 +152,8 @@ jobs:
         if: steps.scope.outputs.rust == 'true' && runner.environment == 'self-hosted'
         run: if command -v sr-target >/dev/null; then sr-target; else echo "::warning::this runner has no sr-target, so nothing built is kept between jobs"; fi
         working-directory: ${{ env.DIR }}
-      # Part of the cache key: rust-toolchain.toml may say stable, so without it a new Rust release
-      # would hit the old key, rebuild everything and never save (an exact hit saves nothing).
+      # Part of the cache key: rust-toolchain.toml may name a channel (stable), so without it a new
+      # Rust release would hit the old key, rebuild everything and never save (an exact hit saves nothing).
       - &rustc
         id: rustc
         if: steps.scope.outputs.rust == 'true'
@@ -169,6 +175,13 @@ jobs:
           key: v3-rust-starter-check-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
           restore-keys: |
             v3-rust-starter-check-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
+      - name: Install actionlint
+        if: steps.scope.outputs.rust == 'true'
+        run: |
+          if command -v actionlint; then exit 0; fi
+          cd "$RUNNER_TEMP" && mkdir -p bin && echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          curl -sSfLo al.tgz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  al.tgz" | sha256sum -c - && tar -xzf al.tgz -C bin actionlint
       # Before `just check`: a justfile that no longer imports the starter's recipes would run
       # stale gates and pass.
       - run: .config/scripts/wiring-check.sh
@@ -275,7 +288,7 @@ jobs:
       - *cache-save
   commits:
     if: github.event_name == 'pull_request'
-    runs-on: &light ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-light || '"ubuntu-latest"') }}
+    runs-on: &light ${{ (github.event.repository.private || !github.event.repository) && inputs.runs-on-light == '' && format(format('RUNNER_LIGHT is not set. This repository is private, so GitHub machines cost money and no job was started. Run `just setup-repo`, or set the repository variable RUNNER_LIGHT to your runner labels as JSON, or to "ubuntu-latest" (with the quotes) to pay for minutes. {0}', '{9}'), '') || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-light || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -298,6 +311,40 @@ jobs:
           curl -sSfLo gl.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.0/gitleaks_8.30.0_linux_x64.tar.gz
           echo "79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e  gl.tgz" | sha256sum -c - && tar -xzf gl.tgz -C bin gitleaks
       - run: gitleaks git --redact --no-banner
+  # Does the pull request loosen what checks it? The judge is not its own copy: this workflow is
+  # pinned to a starter commit, and the script and the files to compare come from a render of the
+  # starter at the project's `_commit`, which must be on the starter's main branch (a commit of a
+  # fork can be fetched from here too). just only reads the justfile, it runs nothing.
+  guards:
+    runs-on: *light
+    timeout-minutes: 5
+    env:
+      TOOLS: just uv
+    steps:
+      - *checkout
+      - *missing-tools
+      - *install-tools
+      - *uv
+      - *render
+      - id: guards
+        env:
+          STARTER: ${{ inputs.self-test && github.workspace || 'https://github.com/Rasbandit/rust-starter' }}
+          ANY_COMMIT: ${{ inputs.self-test }}
+          BASE: ${{ !inputs.self-test && github.base_ref && format('origin/{0}', github.base_ref) || '' }}
+        run: |
+          stop() { echo "::error::$*"; exit 1; }
+          commit=$(sed -nE "s/^_commit: *'?([A-Za-z0-9][A-Za-z0-9._-]*)'?\$/\1/p" .copier-answers.yml) # quoted when all digits
+          [[ -n $commit ]] || stop "guards: .copier-answers.yml has no _commit"
+          tmp=$(mktemp -d)
+          git clone -q "$STARTER" "$tmp/starter"
+          sha=$(git -C "$tmp/starter" rev-parse -q --verify "$commit^{commit}") || stop "guards: the starter has no commit $commit (.copier-answers.yml)"
+          if [[ $ANY_COMMIT != true ]] && ! git -C "$tmp/starter" merge-base --is-ancestor "$sha" origin/HEAD; then
+            stop "guards: $commit (.copier-answers.yml) is not on the starter's main branch"
+          fi
+          grep -v '^_' .copier-answers.yml > "$tmp/answers.yml"
+          uvx copier@9.19.1 copy --quiet --defaults --vcs-ref="$sha" --data-file "$tmp/answers.yml" "$tmp/starter" "$tmp/render"
+          uv run -q --no-project --python '>=3.11' "$tmp/render/.config/scripts/guards-check.py" . "$tmp/render" "$BASE"
+        working-directory: ${{ env.DIR }}
   # The optional container files: hadolint, the env-name check, then the image is built, run
   # under compose (secret file, non-root user) and scanned. Nothing is pushed.
   docker:
@@ -305,8 +352,11 @@ jobs:
     runs-on: *heavy
     timeout-minutes: 30
     env:
+      # Jobs on your own machine share one docker daemon: the image and the compose project belong to
+      # this run, or one pull request would test and scan another's image.
       IMAGE: ci-image
-      IMAGE_TAG: ci
+      IMAGE_TAG: ci-${{ github.run_id }}-${{ github.run_attempt }}
+      COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - if: inputs.self-test
@@ -320,14 +370,16 @@ jobs:
         with:
           dockerfile: ${{ env.DIR }}/Dockerfile
           config: ${{ env.DIR }}/.hadolint.yaml
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - id: buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
+          builder: ${{ steps.buildx.outputs.name }} # by name: the "current" one is shared by all jobs of a user
           context: ${{ env.DIR }}
           load: true
           tags: ${{ env.IMAGE }}:${{ env.IMAGE_TAG }}
-          cache-from: type=gha,scope=rust-starter-docker
-          cache-to: type=gha,mode=max,scope=rust-starter-docker
+          cache-from: ${{ runner.environment != 'self-hosted' && 'type=gha,scope=rust-starter-docker' || '' }}
+          cache-to: ${{ runner.environment != 'self-hosted' && 'type=gha,mode=max,scope=rust-starter-docker' || '' }}
       # The sample app reads its token from the mounted secret file as uid 65532, logs, exits 0.
       - working-directory: ${{ env.DIR }}
         run: |
@@ -344,3 +396,7 @@ jobs:
           severity-cutoff: high
           only-fixed: true
           output-format: table
+      # The tag is this run's alone, so nothing else would ever remove it from your machine.
+      - if: always() && steps.buildx.outcome == 'success'
+        working-directory: ${{ env.DIR }}
+        run: docker compose down -v --remove-orphans; docker image rm -f "$IMAGE:$IMAGE_TAG"

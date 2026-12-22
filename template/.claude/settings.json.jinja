@@ -24,6 +24,7 @@
       "Edit(/lints.toml)",
       "Edit(/clippy.toml)",
       "Edit(/deny.toml)",
+      "Edit(/guards.toml)",
       "Edit(/justfile)",
       "Edit(/lefthook.yml)",
       "Edit(/.claude/settings.json)",
@@ -43,6 +44,9 @@
       }
     ],
     "Stop": [
+      { "hooks": [{ "type": "command", "timeout": 600, "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/lint-changed.sh" }] }
+    ],
+    "SubagentStop": [
       { "hooks": [{ "type": "command", "timeout": 600, "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/lint-changed.sh" }] }
     ]
   }

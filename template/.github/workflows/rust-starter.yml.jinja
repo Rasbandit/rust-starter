@@ -15,13 +15,19 @@ permissions:
 jobs:
   rust:
     uses: {{ starter_repo }}/.github/workflows/rust-ci.yml@{{ _copier_conf.vcs_ref_hash }}
+    # A private git dependency: the repository variable PRIVATE_GIT_URL and the secret
+    # PRIVATE_GIT_KEY (docs/starter/ci.md). Without one, both are empty.
+    secrets:
+      private_git_key: {% raw %}${{ secrets.PRIVATE_GIT_KEY }}{% endraw %}
     with:
+      private_git_url: {% raw %}${{ vars.PRIVATE_GIT_URL }}{% endraw %}
       # Gates your own CI already runs, e.g. `lint,test,cover`: set the repository variable
       # RUST_STARTER_SKIP_GATES (Settings, Secrets and variables, Actions, Variables).
       skip-gates: {% raw %}${{ vars.RUST_STARTER_SKIP_GATES }}{% endraw %}
       # Runner labels as JSON, one repository variable per class: RUNNER_HEAVY for the jobs
       # that build (e.g. '["self-hosted","heavy"]'), RUNNER_LIGHT for the rest. Unset means
-      # ubuntu-latest. Pull requests from forks always run on ubuntu-latest.
+      # ubuntu-latest on a public repo and an error on a private one, where minutes cost money
+      # (`just setup-repo`, docs/starter/ci.md). Forks always run on ubuntu-latest.
       runs-on-heavy: {% raw %}${{ vars.RUNNER_HEAVY }}{% endraw %}
       runs-on-light: {% raw %}${{ vars.RUNNER_LIGHT }}{% endraw %}
 {%- if docker and not adopt %}

@@ -1,7 +1,7 @@
 # Project-owned: `copier update` never touches this file. Add your recipes here.
 # The starter's recipes live in .config/starter.just (template-owned). A recipe here, or in
 # project.just, with the same name replaces the starter's (e.g. a per-crate `test`); so does a
-# variable (e.g. `test_features`).
+# variable (e.g. `test_features`). Replacing a gate also needs a line in guards.toml, with the reason.
 set allow-duplicate-recipes
 set allow-duplicate-variables
 

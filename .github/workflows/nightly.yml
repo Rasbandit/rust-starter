@@ -9,4 +9,7 @@ jobs:
   # The reusable nightly workflow, end to end on a rendered project.
   reusable:
     uses: ./.github/workflows/rust-nightly.yml
-    with: { self-test: true, fuzz-seconds: 60 }
+    with: { self-test: true, fuzz-seconds: 60, runs-on-heavy: '"ubuntu-latest"' }
+  advisories:
+    uses: ./.github/workflows/rust-advisories.yml
+    with: { self-test: true, runs-on-light: '"ubuntu-latest"' }

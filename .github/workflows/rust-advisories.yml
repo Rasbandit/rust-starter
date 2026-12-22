@@ -1,0 +1,79 @@
+# Reusable daily check every generated project calls (its rust-starter-advisories.yml): security
+# advisories and yanked versions against Cargo.lock. The advisory database changes when the code does
+# not, so a quiet repo would never hear of a new one. Builds nothing.
+# self-test: the starter's own nightly renders the template into demo/ and runs it there.
+name: rust-advisories
+on:
+  workflow_call:
+    secrets:
+      private_git_key:
+        description: Read-only deploy key for private_git_url; fork pull requests get none, so their jobs fail
+        required: false
+    inputs:
+      self-test:
+        description: Render the template into demo/ first (the starter repo only)
+        type: boolean
+        default: false
+      private_git_url:
+        description: >-
+          https URL of one private git dependency (e.g. https://github.com/Org/repo). With the
+          private_git_key secret, cargo fetches it over SSH; empty means no private dependency
+        type: string
+        default: ''
+      runs-on-light:
+        description: >-
+          Runner labels as JSON, e.g. '["self-hosted","light"]'; empty means ubuntu-latest on a public
+          repo and an error on a private one, before any machine starts
+        type: string
+        default: ''
+permissions:
+  contents: read
+env:
+  DIR: ${{ inputs.self-test && 'demo' || '.' }}
+jobs:
+  advisories:
+    runs-on: ${{ (github.event.repository.private || !github.event.repository) && inputs.runs-on-light == '' && format(format('RUNNER_LIGHT is not set. This repository is private, so GitHub machines cost money and no job was started. Run `just setup-repo`, or set the repository variable RUNNER_LIGHT to your runner labels as JSON, or to "ubuntu-latest" (with the quotes) to pay for minutes. {0}', '{9}'), '') || github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-light || '"ubuntu-latest"') }}
+    timeout-minutes: 10
+    env:
+      TOOLS: just cargo-deny
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Private git dependency: the key lives in ssh-agent memory only; github.com's host key is pinned.
+      # The same step as in rust-ci.yml (check.sh compares them): a YAML anchor cannot cross files.
+      - if: inputs.private_git_url != ''
+        env:
+          KEY: ${{ secrets.private_git_key }}
+          URL: ${{ inputs.private_git_url }}
+        run: |
+          if [[ ! $URL =~ ^https://github\.com/[^/]+/[^/]+$ ]]; then echo "::error::private_git_url must be https://github.com/<owner>/<repo>, got $URL"; exit 1; fi
+          if [ -z "$KEY" ]; then echo "::error::private_git_key is not available (a fork pull request gets no secrets), so $URL cannot be fetched"; exit 1; fi
+          known_hosts="$RUNNER_TEMP/github_known_hosts"
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$known_hosts"
+          eval "$(ssh-agent -s)" > /dev/null
+          ssh-add -q - <<< "$KEY"
+          {
+            echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK"
+            echo "SSH_AGENT_PID=$SSH_AGENT_PID"
+            echo "GIT_SSH_COMMAND=ssh -o UserKnownHostsFile=$known_hosts -o StrictHostKeyChecking=yes"
+            echo "CARGO_NET_GIT_FETCH_WITH_CLI=true"
+            # insteadOf is a prefix match: .../repo also rewrites .../repo-other (then refused by the key).
+            echo "GIT_CONFIG_COUNT=1"
+            echo "GIT_CONFIG_KEY_0=url.ssh://git@github.com/${URL#https://github.com/}.insteadOf"
+            echo "GIT_CONFIG_VALUE_0=$URL"
+          } >> "$GITHUB_ENV"
+      - id: tools
+        run: |
+          missing=$(for t in $TOOLS; do command -v "$t" >/dev/null || echo "$t"; done | paste -sd, -)
+          echo "missing=$missing" | tee -a "$GITHUB_OUTPUT"
+      - if: steps.tools.outputs.missing != ''
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        with: { tool: "${{ steps.tools.outputs.missing }}" }
+      - if: inputs.self-test
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - if: inputs.self-test
+        run: uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo . demo
+      - run: |
+          just deny advisories && exit 0
+          echo "::error::A dependency has a security advisory or was yanked (see the log). Update it (cargo update -p NAME), or accept the advisory in deny.toml: [advisories] with yanked = \"deny\" and ignore = [{ id = \"RUSTSEC-...\", reason = \"...\" }]. An accepted one does not fail again."
+          exit 1
+        working-directory: ${{ env.DIR }}
