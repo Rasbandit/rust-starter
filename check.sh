@@ -612,8 +612,8 @@ cargo generate-lockfile -q --offline
 rejects "crate 'anyhow = .*' is explicitly banned" just deny; reset "$init"
 
 echo "== 4a security advisories, on their own (the daily job)"
-new_crate && sed -i 's/^config.workspace = true/smallvec = "=1.6.0"/' crates/extra/Cargo.toml && cargo generate-lockfile -q
-rejects "RUSTSEC-2021-0003" just deny advisories; reset "$init"
+new_crate && sed -i 's/^config.workspace = true/remove_dir_all = "=0.5.3"/' crates/extra/Cargo.toml && cargo generate-lockfile -q
+rejects "RUSTSEC-2023-0018" just deny advisories; reset "$init"
 sed -i 's/^allow = \["Apache-2.0".*/allow = []/' .config/deny.toml
 rejects "licenses FAILED" just deny
 just deny advisories || die "the advisories check also judges licenses"
@@ -841,9 +841,9 @@ cmp Cargo.toml Cargo.toml.want || die "just lints rewrote content above its bloc
 echo "ok: just lints keeps everything above its block, blank lines included"
 reset "$init"
 above() { awk -v t="$1" '/^\[workspace.dependencies\]/ { printf "%s\n\n", t } { print }' Cargo.toml > Cargo.new && mv Cargo.new Cargo.toml; }
-above $'[workspace.lints.rust]\nmissing_docs = "warn"\n[workspace.lints.clippy] # ours\nprint_stdout = "deny"'
+above $'[workspace.lints.rust]\nmissing_docs = "warn"\n[workspace.lints.clippy] # ours\nexit = "deny"'
 just lints && just lints-check
-grep -qx 'clippy.print_stdout = "deny"' lints.toml || die "just lints dropped a lint under a commented header"
+grep -qx 'clippy.exit = "deny"' lints.toml || die "just lints dropped a lint under a commented header"
 echo "ok: lints under a header with a comment move to lints.toml"
 reset "$init"
 above $'[workspace.lints.rust]\nunexpected_cfgs = { level = "warn", check-cfg = [\n  "cfg(x)",\n] }'
