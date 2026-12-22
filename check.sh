@@ -1067,6 +1067,15 @@ fn_bad '// a clean change to app' crates/app/src/main.rs && commit "feat: clean 
 hook
 echo "ok: the hook passes when only clean crates changed (config, unchanged, is not linted)"
 reset "$init" && git update-ref refs/remotes/origin/main HEAD
+new_crate
+# Cargo calls a name ambiguous only when the crate's own dependencies hold the other one: telemetry brings itoa.
+sed -i 's/^name = "extra"/name = "itoa"/; s/^config\.workspace/telemetry.workspace/' crates/extra/Cargo.toml && cargo generate-lockfile -q --offline
+rejects "specification .itoa. is ambiguous" cargo clippy -p itoa --locked # else pick another dependency's name
+fn_bad 'fn unused_helper() -> u8 { 1 }' crates/extra/src/lib.rs && commit "feat: a crate named like a dependency"
+rejects "never used" hook
+grep -qx 'lint-changed: cargo clippy -p itoa' "$log" || { cat "$log"; die "hook did not lint only the crate named like a dependency"; }
+echo "ok: the hook lints a crate that shares its name with a dependency"
+reset "$init" && git update-ref refs/remotes/origin/main HEAD
 echo '# a shared change' >> lints.toml
 if ! hook 2>"$log" || ! grep -q "shared files changed (lints.toml" "$log" || grep -q "cargo clippy" "$log"; then
   cat "$log"; die "a shared change made the Stop hook lint the workspace"
