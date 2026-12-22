@@ -9,7 +9,7 @@
 # saves time wherever the layer is still there: on your machine, and in CI on GitHub's runners (cache-to:
 # type=gha; a cache mount is not kept there). On a runner of your own the CI job builds without a cache.
 FROM rust:1.100.1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS chef
-# The project's own release files, checked by hash: compiling cargo-chef took longer than most builds it saves.
+# The project's own release files, checked by hash. Compiling it added about 40 s to every build without a cache.
 ADD --unpack=true --checksum=sha256:aca691abfbfbbe00d482e0ed2249eec3091b65e96a0ce92947fb5b254d48b16d https://github.com/LukeMathWalker/cargo-chef/releases/download/v0.1.78/cargo-chef-x86_64-unknown-linux-musl.tar.xz /opt/
 ADD --unpack=true --checksum=sha256:cd59b90fce5fa84c4189648fec33404ec5491791eebdb812df5e7fca8336408d https://github.com/LukeMathWalker/cargo-chef/releases/download/v0.1.78/cargo-chef-aarch64-unknown-linux-musl.tar.xz /opt/
 RUN cp "/opt/cargo-chef-$(uname -m)-unknown-linux-musl/cargo-chef" /usr/local/cargo/bin/
