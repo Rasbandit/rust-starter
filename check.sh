@@ -161,6 +161,10 @@ strip_fixture() { # a target dir with crates.io crates (serde; md-5, whose libra
   touch "$p"/deps/liblog-{$l,$w,$g}.rlib
   echo "$PWD/$p/deps/log-$l.d: /h/.cargo/registry/src/index.crates.io-1/log-0.4.1/src/lib.rs" > "$p/deps/log-$l.d"
   echo "$PWD/$p/deps/log-$w.d: crates/log/src/lib.rs /h/.cargo/registry/src/index.crates.io-1/x.rs" > "$p/deps/log-$w.d"
+  p=target/new/debug
+  mkdir -p "$p"/build/log/{$l,$w,$g}/out
+  echo "$PWD/$p/build/log/$l/out/log-$l.d: /h/.cargo/registry/src/index.crates.io-1/log-0.4.1/src/lib.rs" > "$p/build/log/$l/out/log-$l.d"
+  echo "$PWD/$p/build/log/$w/out/log-$w.d: crates/log/src/lib.rs" > "$p/build/log/$w/out/log-$w.d"
   echo "private generated code" > "$p/build/room-core/$h/out/gen.rs"
   touch target/lcov.info target/CACHEDIR.TAG target/llvm-cov-target/a.profraw target/llvm-cov-target/demo.profdata
   mkdir -p target/doc/app cargo/git/checkouts/private-1 cargo/git/db/private-1
@@ -188,6 +192,7 @@ strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
   [[ -f target/debug/deps/liblog-1111111111111111.rlib && -d target/debug/.fingerprint/log-1111111111111111 ]] || die "the stripper dropped crates.io's log because a workspace crate has its name"
   [[ ! -e target/debug/deps/liblog-2222222222222222.rlib && ! -e target/debug/.fingerprint/log-2222222222222222 && ! -e target/debug/deps/liblog-3333333333333333.rlib ]] \
     || die "the stripper kept a workspace crate named like a crates.io one"
+  [[ $(ls target/new/debug/build/log) == 1111111111111111 ]] || die "in the newer layout the stripper must keep crates.io's log and drop the workspace's: $(ls target/new/debug/build/log 2>&1)"
   # A private repo keeps its git dependencies, checkouts included, and still drops its own crates.
   strip_fixture "$sf/w"
   echo "/h/.cargo/git/checkouts/private-1/a/src/lib.rs" > "target/debug/deps/room_core-$h.d"
