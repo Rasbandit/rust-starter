@@ -1,9 +1,10 @@
 # {{ project_name }}
 
-`just setup` once (needs `lefthook`, `gitleaks`, `cargo-deny`, `cargo-shear`, `cargo-nextest`, `typos`, `jq`, `uv`, Node for `npx`), `just check` before a pull request, `just cover` for the tests with the coverage floor on changed lines.
+With [`just`](https://just.systems) installed, `just setup` once: it installs the git hooks and lists the tools you lack, with the command for each. `just setup-repo` once per GitHub repo: where CI runs, and whether anything blocks a red merge.
+`just check` runs the gates, `just cover` the tests with the coverage floor on changed lines. CI decides: `docs/starter/ci.md`.
 Run: `cargo run` (settings from environment variables), or `just run` with your own `.env.local` (see `docs/starter/secrets.md`).
 {% if nightly %}Slow checks run nightly in CI: {% else %}Slow checks, by hand: {% endif %}`just fuzz` (nightly Rust, `cargo-fuzz`) and `just mutants` (`cargo-mutants`). Profiling: `docs/starter/profiling.md`.
-New GitHub repo: after the first CI run, `.config/scripts/require-checks.sh OWNER/REPO` makes its checks required (never run it on an existing repo; it refuses one).
+New GitHub repo: after the first CI run, `.config/scripts/require-checks.sh OWNER/REPO` makes its checks required, where GitHub offers that (never on an existing repo; it refuses one).
 {%- if not adopt %}
 New project: run the `project-kickoff` skill in Claude Code.
 {%- endif %}

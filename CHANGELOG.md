@@ -13,6 +13,11 @@
 - `rust-toolchain.toml` pins a release and Dependabot moves it. Yours is project-owned: pin it too, and add the `rust-toolchain` entry to your `.github/dependabot.yml`.
 - `.config/nextest.toml` (project-owned, written when missing): a hanging test is stopped after 5 minutes. `.editorconfig` too.
 - `lint_also` in `justfile`: more feature sets for `lint`, `doc` and `msrv`, for features that exclude each other. `lint_changed_features`: what the Claude Code hook lints with.
+- New CI job `guards`: fails when a template-owned file differs from the starter, a gate's recipe cannot fail, a new `allow` or advisory ignore has no reason, or a debt count rose. Exceptions go in the new project-owned `guards.toml`, with a reason. **Upgrade:** list `.github/workflows/rust-starter.yml` there if you pass your own inputs, and require `rust / guards` if you require checks.
+- `just setup-repo`: sets `RUNNER_HEAVY` and `RUNNER_LIGHT`, installs the hooks, says whether anything blocks a red merge. It prints the change and asks first. `just setup` lists missing tools.
+- `require-checks.sh` says when GitHub offers no merge protection (a private repo on a free plan) instead of "already has a ruleset". `--status` only reports.
+- The lint hook also runs on SubagentStop. **Upgrade:** `.claude/settings.json` is yours, so copy the entry from the template.
+- Rules: work is done when CI is green on the last commit, not after a local run. New `docs/starter/ci.md`; new skill `test-database`.
 ### Faster CI and hooks
 - The tests run once per pull request. The new `test` job (it replaces `coverage`) runs `just cover`: nextest and the doctests in one instrumented build, then the coverage floor. `check` runs every other gate and builds no tests. `test` also runs on main.
 - `just cover` now runs the doctests too (`just cover-doc`), against the build it just made.
