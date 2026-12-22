@@ -367,6 +367,9 @@ grep -qF "runs-on-heavy: \${{ vars.RUNNER_HEAVY }}" .github/workflows/rust-start
   || die "the nightly workflow does not pass runs-on-heavy from RUNNER_HEAVY"
 grep -qF "runs-on-light: \${{ vars.RUNNER_LIGHT }}" .github/workflows/rust-starter-advisories.yml \
   || die "the advisories workflow does not pass runs-on-light from RUNNER_LIGHT"
+for f in .github/workflows/rust-starter*.yml; do
+  { grep -qF "private_git_key: \${{ secrets.PRIVATE_GIT_KEY }}" "$f" && grep -qF "private_git_url: \${{ vars.PRIVATE_GIT_URL }}" "$f"; } || die "$f does not pass the private git dependency"
+done
 echo "ok: the rendered workflows lint clean and pass skip-gates"
 
 echo "== required checks only on a new repo"
@@ -533,6 +536,8 @@ grep -q 'config::VARS' docs/starter/rules.md || die "a new project's rules lost 
 [[ -f .github/workflows/rust-starter-nightly.yml ]] || die "a new project lacks the nightly workflow"
 git ls-files --error-unmatch fuzz/Cargo.lock >/dev/null || die "fuzz/Cargo.lock is not committed (nightly fuzzing would float)"
 grep -qE '^channel = "[0-9]+\.[0-9]+\.[0-9]+"$' rust-toolchain.toml || die "rust-toolchain.toml must pin one release, not a channel"
+[[ $(yq '.updates[] | select(.package-ecosystem == "github-actions") | .ignore[0].dependency-name' .github/dependabot.yml) == 'Rasbandit/rust-starter*' ]] \
+  || die "Dependabot would move the starter's workflows to a commit the guards job refuses"
 grep -q 'package-ecosystem: rust-toolchain' .github/dependabot.yml || die "nothing would move the pinned toolchain"
 echo "== clean project passes every gate"
 just check

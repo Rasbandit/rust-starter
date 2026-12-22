@@ -72,5 +72,8 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - if: inputs.self-test
         run: uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo . demo
-      - run: just deny advisories
+      - run: |
+          just deny advisories && exit 0
+          echo "::error::A dependency has a security advisory or was yanked (see the log). Update it (cargo update -p NAME), or accept the advisory in deny.toml: [advisories] with yanked = \"deny\" and ignore = [{ id = \"RUSTSEC-...\", reason = \"...\" }]. An accepted one does not fail again."
+          exit 1
         working-directory: ${{ env.DIR }}

@@ -24,6 +24,8 @@ updates:
     cooldown: { default-days: 3 }
     commit-message: { prefix: build, include: scope } # build(deps): bump ...
     groups: { actions: { patterns: ["*"] } }
+    # `copier update` moves the starter's workflows; CI's guards job refuses any other commit.
+    ignore: [{ dependency-name: "{{ starter_repo }}*" }]
 {%- if docker %}
   # Base images, pinned by digest in the Dockerfile. When compose.yaml pulls an image of its own,
   # pin it by digest too and add a docker-compose entry like this one.
