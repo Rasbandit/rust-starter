@@ -495,16 +495,24 @@ sed -i 's/^ignore = .*/ignore = [{ id = "RUSTSEC-2021-0003", reason = "we never 
 guards "$init" || die "an ignore with a reason was refused"; reset "$init"
 # The job: the commit it renders must be on the starter's main branch.
 gstep=$(yq '.jobs.guards.steps[] | select(.id == "guards") | .run' "$ci")
-guard_job() { env STARTER="$here" ANY_COMMIT="$1" BASE="" bash --noprofile --norc -eo pipefail -c "$gstep"; }
-guard_job true || die "the guards job refused a fresh project"
-echo '# mine' >> .config/jscpd.json; rejects "jscpd.json is template-owned" guard_job true; reset "$init"
-sed -i 's/^_commit: .*/_commit: 0123456789/' .copier-answers.yml; rejects "the starter has no commit" guard_job true
-sed -i 's/^_commit: .*/_commit: --help/' .copier-answers.yml; rejects "has no _commit" guard_job true; reset "$init"
-side="$stub/side" && git clone -q "$here" "$side" && git -C "$side" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q --allow-empty -m side
-off=$(git -C "$side" rev-parse HEAD) && git -C "$side" branch -q off && git -C "$side" reset -q --hard HEAD^
-sed -i "s/^_commit: .*/_commit: $off/" .copier-answers.yml
-rejects "is not on the starter's main branch" env STARTER="$side" ANY_COMMIT=false BASE="" bash --noprofile --norc -eo pipefail -c "$gstep"
-reset "$init"
+# From a clean clone, as in 7a: a copy from a dirty tree records a commit that is nowhere.
+side="$stub/side" && git clone -q "$here" "$side" 2>/dev/null
+uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$side" "$stub/guarded"
+(
+  cd "$stub/guarded" && git init -q -b main && commit "feat: init"
+  first=$(git rev-parse HEAD)
+  guard_job() { env STARTER="$side" ANY_COMMIT="$1" BASE="" bash --noprofile --norc -eo pipefail -c "$gstep"; }
+  guard_job true || die "the guards job refused a fresh project"
+  echo '# mine' >> .config/jscpd.json; rejects "jscpd.json is template-owned" guard_job true; reset "$first"
+  sed -i 's/^_commit: .*/_commit: 0123456789/' .copier-answers.yml; rejects "the starter has no commit" guard_job true
+  sed -i 's/^_commit: .*/_commit: --help/' .copier-answers.yml; rejects "has no _commit" guard_job true; reset "$first"
+  # A commit on another branch: the starter's own main is one commit behind it.
+  git -C "$side" checkout -q -B main && git -C "$side" checkout -q -b off
+  (cd "$side" && commit "feat: not merged") && off=$(git -C "$side" rev-parse HEAD) && git -C "$side" checkout -q main
+  guard_job false || die "the guards job refused a commit on the starter's main branch"
+  sed -i "s/^_commit: .*/_commit: $off/" .copier-answers.yml
+  rejects "is not on the starter's main branch" guard_job false
+)
 echo "ok: template-owned files, dead gates, unexplained allows and ignores, and rising debt fail; a reason in guards.toml lets one pass"
 
 echo "== retired template paths: copier update would delete them, even a project's own ci.yml"
