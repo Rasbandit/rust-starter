@@ -1,6 +1,29 @@
 # Changelog
 
 ## Unreleased
+### Faster CI and hooks
+- The tests run once per pull request. The new `test` job (it replaces `coverage`) runs `just cover`: nextest and the doctests in one instrumented build, then the coverage floor. `check` runs every other gate and builds no tests. `test` also runs on main.
+- `just cover` now runs the doctests too (`just cover-doc`), against the build it just made.
+- No job waits for another. The `scope` job is gone: each job decides in its first step whether the change can affect it. A failed or empty diff, or a `docs-only` that is empty, not a valid regex or ends in a newline, now builds everything (it used to skip), and code moved to `docs/` counts as a code change.
+- New `runs-on-heavy` and `runs-on-light` inputs, from the repository variables `RUNNER_HEAVY` and `RUNNER_LIGHT` (labels as JSON). Unset means `ubuntu-latest`; fork pull requests always run there. Self-hosted runners skip GitHub's cache, install only missing tools, and keep `target/` through the machine's own `sr-target` command (README).
+- Dependencies are cached with `actions/cache`, saved from main only and only for a new key (rustc version, `Cargo.toml`, `Cargo.lock`, repo visibility), after `.config/scripts/cache-strip-private.sh`:
+  - Public repo: crates.io crates only. A compiled crate stays only if its own dep-info names the source of a crates.io package in `Cargo.lock`, so a private crate whose `[lib]` name matches a crates.io one goes too. It fails the job, so nothing is saved, if a file still names a git checkout or another registry's sources. A public repo with a private git dependency used to save no cache.
+  - Private repo: its git dependencies are kept as well.
+  - A crates.io crate that shares its name with a workspace crate (e.g. `log`) stays cached.
+  - On a public repo it also removes other registries' crate files from `~/.cargo/registry`.
+  - Outside CI it refuses to run unless `CARGO_HOME` is set.
+  - A new Rust release starts from an empty cache: nothing the old compiler built is reused, and it would stay in the cache for good.
+- CI builds use `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=line-tables-only`.
+- Git hooks compile nothing. Pre-commit runs rustfmt, typos and gitleaks on the staged files, in parallel; pre-push runs rustfmt and typos on the whole tree, lints drift and the pushed commits' subjects. Clippy moved out of pre-push; the Claude Code Stop hook and CI keep it.
+- `just wiring` fails outside CI when the git hooks are not installed, and says the command to run.
+- `check.sh` fails if a tracked file names a LAN address or a `LAN_*` variable.
+- `copier update` now updates `.config/lefthook.yml`, `.config/lints.toml` and `.config/deny.toml`: the rule that protects your own files of those names also matched them, so they kept the version of the first copy. **Expect new lints from this update.**
+- **Upgrade:**
+  - Required checks: `rust / scope` and `rust / coverage` no longer exist. Require `rust / test` instead, or pull requests wait forever.
+  - `.claude/settings.json` is yours: add `.config/scripts/wiring-check.sh --hooks-installed` to its SessionStart hook (see the template) to be told when the git hooks are missing.
+  - A project with its own `cover` recipe: run your doctests in it (`just cover-doc '<features>'`), since CI runs no others.
+  - The old `v0-rust-starter*` cache entries are no longer read and expire after a week.
+  - Your own workflows that use `Swatinem/rust-cache` with a private git dependency on a public repo still save `~/.cargo/git`. Restore, strip, then save, as `rust-ci.yml` does.
 - `just varlock-run FILTER CMD`: the Varlock version check and run command, for project recipes; `just run` uses it.
 ### Required checks, optional nightly, review follow-ups
 - `.config/scripts/require-checks.sh OWNER/REPO`: a ruleset that requires every `rust-starter.yml` job on a new repo (`--dry-run` prints it). It refuses a repo older than a week or one with a ruleset or branch protection.
@@ -8,7 +31,7 @@
 - `just lints`: spaced headers (`[ workspace.lints.clippy ]`) and empty lint tables no longer leave a duplicate table; comments in a moved table move with it.
 - Commit check: a revert of a revert (`Revert "Revert "...""`, `Reapply "..."`) passes.
 - `just docker-check`: a ` #` inside a quoted YAML value no longer hides the variables after it.
-- `lint_features` (default `--all-features`): `just lint`, `just doc`, `just debt` and the pre-push and Stop hook script (`lint-changed.sh`) use it, so a project whose features exclude each other sets its own.
+- `lint_features` (default `--all-features`): `just lint`, `just doc`, `just debt`, `just msrv` and the Stop hook script (`lint-changed.sh`) use it, so a project whose features exclude each other sets its own.
 - README: a typos baseline uses `extend-identifiers` or `extend-ignore-re`, not `extend-words`.
 
 ### Optional container files

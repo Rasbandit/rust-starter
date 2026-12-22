@@ -6,6 +6,8 @@
 #                                        and fixup subjects pass)
 #        commit-msg.sh --range BASE HEAD  check every non-merge commit in BASE..HEAD (CI); only
 #                                        dependabot[bot] commits may exceed 50 chars
+#        commit-msg.sh --pushed REMOTE    the same for the commits a push sends that REMOTE does
+#                                        not have yet (the pre-push hook; git's ref lines on stdin)
 set -euo pipefail
 check() { # check SUBJECT [AUTHOR]
   local re='^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([a-z0-9_-]+\))?!?: [^ ].*'
@@ -18,10 +20,23 @@ check() { # check SUBJECT [AUTHOR]
     return 1
   fi
 }
-if [[ ${1:-} == --range ]]; then
+check_log() { # check_log REVISION...: every non-merge commit they select
+  local log fail=0 author subject
+  log=$(git log --no-merges --format=$'%an\t%s' "$@")
+  while IFS=$'\t' read -r author subject; do [[ -z $author$subject ]] || check "$subject" "$author" || fail=1; done <<<"$log"
+  return "$fail"
+}
+if [[ ${1:-} == --range ]]; then check_log "$2..$3"; exit; fi
+if [[ ${1:-} == --pushed ]]; then
   fail=0
-  while IFS=$'\t' read -r author subject; do check "$subject" "$author" || fail=1; done \
-    < <(git log --no-merges --format=$'%an\t%s' "$2..$3")
+  remotes=--remotes
+  if grep -qxF -- "$2" < <(git remote); then remotes+="=$2"; fi # a push to a bare URL has no name
+  while read -r _ sha _ old; do
+    [[ $sha =~ [^0] ]] || continue # a deleted branch
+    known=(--not "$remotes")
+    if [[ $old =~ [^0] ]] && git cat-file -e "$old" 2>/dev/null; then known+=("$old"); fi
+    check_log "$sha" "${known[@]}" || fail=1
+  done
   exit "$fail"
 fi
 subject=$(head -n1 "$1")

@@ -40,18 +40,19 @@ _exclude:
   - ".DS_Store"
 # Project-owned: written on first copy when missing, never touched by `copier update` or by
 # `copier copy --overwrite` into an existing project. Everything else is template-owned: change
-# it in the starter, not in the project.
+# it in the starter, not in the project. The patterns are gitignore-style: a leading / keeps
+# lefthook.yml, lints.toml and deny.toml from matching the template-owned files in .config/.
 _skip_if_exists:
   - AGENTS.md
   - CLAUDE.md
   - justfile
-  - lefthook.yml
+  - /lefthook.yml
   - project.just
   - Cargo.toml
   - Cargo.lock
-  - lints.toml
+  - /lints.toml
   - clippy.toml
-  - deny.toml
+  - /deny.toml
   - rust-toolchain.toml
   - rustfmt.toml
   - .gitignore

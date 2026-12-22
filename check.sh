@@ -9,6 +9,7 @@ shellcheck "$here"/check.sh "$here"/template/.config/scripts/*.sh "$here"/templa
 actionlint "$here"/.github/workflows/*.yml
 jq -e . "$here"/.claude-plugin/marketplace.json "$here"/plugin/.claude-plugin/plugin.json >/dev/null
 die() { echo "FAIL: $*" >&2; exit 1; }
+export CI=true # the renders below have no git hooks installed; 6a unsets it to test that check
 unpinned() { grep -HnE '^\s*(- )?uses:' "$@" | grep -vE 'uses: \./|@[0-9a-f]{40}( |$)'; }
 grep -q 'extend-identifiers' "$here/README.md" || die "README must point adopters at extend-identifiers, not extend-words, for a typos baseline"
 
@@ -49,10 +50,8 @@ echo "== workflows: the private git step keeps the key in ssh-agent, fails close
 ci="$here/.github/workflows/rust-ci.yml"
 [[ $(grep -c 'secrets.private_git_key' "$ci") == 1 ]] || die "the private git step must be written once (a YAML anchor), not copied per job"
 step=$(yq 'explode(.) | .jobs.check.steps[] | select(.env.KEY) | .run' "$ci")
-for job in check msrv coverage; do
+for job in check test msrv; do
   [[ $(yq "explode(.) | .jobs.$job.steps[] | select(.env.KEY) | .run" "$ci") == "$step" ]] || die "$job lacks the private git step"
-  grep -q 'private_git_url' < <(yq "explode(.) | .jobs.$job.steps[] | select(.uses | test(\"rust-cache\")) | .with.save-if" "$ci") \
-    || die "$job saves its rust cache on a public repo with a private dependency: fork pull requests can restore it"
 done
 pg=$(mktemp -d) pgkey=$(mktemp -d)
 ssh-keygen -q -t ed25519 -N '' -C '' -f "$pgkey/id"
@@ -67,6 +66,257 @@ pgenv() { sed -n "s/^$1=//p" "$pg/env"; }
 grep -rqF "$(sed -n 2p "$pgkey/id")" "$log" "$pg" && die "the key reached the step's output or a file"
 rm -rf "$pg" "$pgkey"
 echo "ok: the private git step fails without a key or with a non-GitHub URL, rewrites one URL, keeps the key in the agent"
+echo "== workflows: a public repo's Rust cache holds crates.io crates only, saved from main after the stripper"
+# rust-cache saves ~/.cargo/git (a private dependency's clone) with no hook to strip it first.
+grep -q 'Swatinem/rust-cache' "$ci" && die "rust-ci.yml uses rust-cache, which saves ~/.cargo/git"
+saves=0
+for job in $(yq '.jobs | keys | .[]' "$ci"); do
+  for i in $(yq "explode(.) | .jobs.$job.steps | to_entries | map(select(.value.uses // \"\" | test(\"cache/save\"))) | .[].key" "$ci"); do
+    saves=$((saves + 1))
+    prev=$(yq "explode(.) | .jobs.$job.steps[$((i - 1))]" "$ci")
+    grep -q 'run: .config/scripts/cache-strip-private.sh target' <<<"$prev" || die "$job saves its cache without the stripper just before"
+    [[ $(yq '.if' <<<"$prev") == $(yq "explode(.) | .jobs.$job.steps[$i].if" "$ci") ]] || die "$job: the stripper and the save run under different conditions"
+    grep -qF "github.ref == 'refs/heads/main'" <<<"$(yq "explode(.) | .jobs.$job.steps[$i].if" "$ci")" || die "$job saves its cache outside main"
+  done
+done
+[[ $saves == 3 ]] || die "check, test and msrv should each save a cache, found $saves saves"
+[[ $(yq 'explode(.) | .jobs[].steps[] | select(.run // "" | test("cache-strip-private")) | .env.KEEP_GIT_CRATES' "$ci" | sort -u) == "\${{ github.event.repository.private }}" ]] \
+  || die "only a private repo may keep git dependencies in its cache"
+# rust-toolchain.toml says stable: without the rustc version a new release hits the old key, rebuilds
+# everything and never saves. Cargo.toml holds rust-version, msrv's toolchain.
+for job in check test msrv; do
+  key=$(yq "explode(.) | .jobs.$job.steps[] | select(.uses // \"\" | test(\"cache/restore\")) | .with.key" "$ci")
+  [[ $key == *steps.rustc.outputs.version* && $key == *Cargo.toml* && $key == *Cargo.lock* ]] || die "$job's cache key lacks the rustc version, Cargo.toml or Cargo.lock: $key"
+  # Nothing an older compiler built is reused, yet the stripper keeps it (it goes by crate name), so a
+  # cache restored across a Rust release would carry one more dead copy of every crate each time.
+  while read -r k; do [[ $k == *steps.rustc.outputs.version* ]] || die "$job restores another compiler's cache, which only grows: $k"; done \
+    < <(yq "explode(.) | .jobs.$job.steps[] | select(.uses // \"\" | test(\"cache/restore\")) | .with[\"restore-keys\"]" "$ci" | grep .)
+  # A repo made public must not restore the caches it saved while private.
+  while read -r k; do [[ $k == *repository.private* ]] || die "$job's cache key does not name the repo's visibility: $k"; done \
+    < <(echo "$key"; yq "explode(.) | .jobs.$job.steps[] | select(.uses // \"\" | test(\"cache/restore\")) | .with[\"restore-keys\"]" "$ci" | grep .)
+  [[ $(yq "explode(.) | .jobs.$job.steps[] | select(.uses // \"\" | test(\"cache/restore\")) | .if" "$ci") == *"runner.environment != 'self-hosted'"* ]] \
+    || die "$job restores GitHub's cache on your own machine, which keeps its own"
+done
+grep -qE 'pull_request|github.ref' <<<"$(yq '.jobs.test.if' "$ci")" && die "the test job must also run on main, or main is untested and its cache never saved"
+echo "== workflows: no job waits for another; each decides in its first step what the change can break"
+grep -qE '^    needs:' "$ci" && die "a job in rust-ci.yml waits for another job"
+scope=$(yq 'explode(.) | .jobs.check.steps[] | select(.id == "scope") | .run' "$ci")
+docs=$(yq '.on.workflow_call.inputs.docs-only.default' "$ci")
+for job in check test msrv; do
+  [[ $(yq "explode(.) | .jobs.$job.steps[1].id" "$ci") == scope ]] || die "$job does not decide its scope right after the checkout"
+  # Every later step that costs time follows it: nothing builds, restores or fetches on a docs-only change.
+  loose=$(yq "explode(.) | .jobs.$job.steps[] | select((.if // \"\" | test(\"steps.(scope|cache|tools).out|inputs.self-test\") | not) and .id != \"scope\" and .id != \"tools\") | .run // .uses" "$ci" | grep -vE '^actions/checkout@|wiring-check.sh$' || true)
+  [[ -z $loose ]] || die "$job runs on a docs-only pull request: $loose"
+done
+sr=$(mktemp -d)
+scoped() { # scoped WANT DOCS COMMAND: WANT is the scope's rust= after COMMAND changes a repo
+  local got base
+  rm -rf "$sr/r" && git init -q -b main "$sr/r"
+  got=$(cd "$sr/r" && mkdir -p crates web docs && echo 'fn main() {}' > crates/a.rs && echo '# A' > README.md && echo 1 > web/a.ts && commit "feat: a" \
+    && base=$(git rev-parse HEAD) && eval "$3" && commit "feat: b" \
+    && env GITHUB_OUTPUT="$sr/out" BASE="${4-$base}" DOCS="$2" bash --noprofile --norc -eo pipefail -c "$scope" 2>/dev/null)
+  [[ $got == "rust=$1" ]] || die "scope said '$got', want rust=$1, after: $3"
+}
+scoped false "$docs" 'echo b >> README.md'
+scoped true "$docs" 'echo b >> README.md; echo "// b" >> crates/a.rs'
+scoped true "$docs" 'echo 2 > web/a.ts'
+scoped false '(\.md|^web/.*)$' 'echo 2 > web/a.ts; echo b >> README.md'
+scoped true "$docs" 'git mv crates/a.rs docs/a.rs' # code moved to docs/ is a code change
+scoped true "$docs" ':' # nothing changed: build
+scoped true "$docs" 'echo b >> README.md' 0123456789012345678901234567890123456789 # the diff fails: build
+scoped true "$docs" 'echo b >> README.md' '' # a push
+scoped true '(\.md|^web/' 'echo b >> crates/a.rs' # not a valid regex: build, not skip everything
+# A regex that matches an empty line matches every path: an unset one, a YAML | block, an optional group.
+for d in '' $'(\\.md|^web/.*)$\n' $'\n^docs/' '(\.md)?' '^web/|'; do scoped true "$d" 'echo b >> crates/a.rs'; done
+scoped true '--help' 'echo b >> crates/a.rs' # a pattern, never an option of grep
+rm -rf "$sr"
+srt=$(yq 'explode(.) | .jobs.check.steps[] | select(.run // "" | test("sr-target")) | .run' "$ci")
+for job in check test msrv; do
+  steps=$(yq "explode(.) | .jobs.$job.steps[] | (.id // \"\") + \" \" + (.if // \"\" | trim) + \" \" + (.run // .uses // \"\" | split(\"\n\") | .[0])" "$ci")
+  # Only there, and before anything builds: sr-target refuses a target/ that exists.
+  grep -q "runner.environment == 'self-hosted' if command -v sr-target" <<<"$steps" || die "$job does not run sr-target on your own machine only"
+  [[ $(grep -nE 'command -v sr-target|^rustc ' <<<"$steps" | cut -d: -f2 | cut -c1-6 | paste -sd'|' -) == *"|rustc " ]] || die "$job runs sr-target after the toolchain step: $steps"
+done
+srb=$(mktemp -d) && printf '#!/bin/sh\necho linked\n' > "$srb/sr-target" && chmod +x "$srb/sr-target"
+[[ $(PATH="$srb:$PATH" bash -eo pipefail -c "$srt") == linked && $(bash -eo pipefail -c "$srt") == "::warning::"* ]] || die "the sr-target step must run the machine's command, and only warn without it"
+rm -r "$srb"
+missing=$(yq 'explode(.) | .jobs.test.steps[] | select(.id == "tools") | .run' "$ci")
+[[ $(GITHUB_OUTPUT=/dev/null TOOLS="bash no-such-tool sed nor-this" bash -eo pipefail -c "$missing") == "missing=no-such-tool,nor-this" \
+  && $(GITHUB_OUTPUT=/dev/null TOOLS="bash sed" bash -eo pipefail -c "$missing") == "missing=" ]] || die "the tools step does not list exactly the tools the runner lacks"
+echo "ok: no job waits; docs-only (and web-only, when asked) builds nothing; an unclear diff builds; only missing tools are installed"
+[[ $(yq '.env.CARGO_INCREMENTAL' "$ci") == 0 && $(yq '.env.CARGO_PROFILE_DEV_DEBUG' "$ci") == line-tables-only ]] \
+  || die "rust-ci.yml must build without incremental state and with line tables only"
+strip_fixture() { # a target dir with crates.io crates (serde; md-5, whose library is md5), git ones
+  # (room-core; rc-proto, whose library is rcp), a workspace one (app) and one from another registry (corp-secret)
+  rm -rf "$1" && mkdir -p "$1" && cd "$1"
+  local io='source = "registry+https://github.com/rust-lang/crates.io-index"' git='source = "git+https://github.com/Org/private?rev=a#a"'
+  printf '[[package]]\nname = "%s"\nversion = "0.1.0"\n%s\n\n' room-core "$git" rc-proto "$git" serde "$io" md-5 "$io" \
+    c "$git" libc "$io" log "$io" cfg-if "$io" corp-cfg-if 'source = "registry+https://crates.corp.example/index"' corp-secret 'source = "registry+https://crates.corp.example/index"' > Cargo.lock
+  printf '[[package]]\nname = "app"\nversion = "0.1.0"\n\n[[package]]\nname = "log"\nversion = "0.1.0"\n' >> Cargo.lock
+  local p h=0123456789abcdef i=aaaaaaaaaaaaaaaa j=bbbbbbbbbbbbbbbb io_src=/h/.cargo/registry/src/index.crates.io-1 git_src=/h/.cargo/git/checkouts/private-1/a corp_src=/h/.cargo/registry/src/crates.corp.example-2
+  dep_info() { echo "$PWD/$1: $2" > "$1"; } # FILE SOURCE: what rustc writes beside a crate; the first source is the crate's root
+  for p in target/debug target/llvm-cov-target/debug target/wasm32v1-none/release; do
+    mkdir -p "$p/deps" "$p/build/room-core-$h/out" "$p/.fingerprint/serde-$h" "$p/.fingerprint/room-core-$h" "$p/incremental/x" "$p/build/serde/$h/out" "$p/build/room-core/$h/out" \
+      "$p/.fingerprint/md-5-$h" "$p/.fingerprint/rc-proto-$h" "$p/.fingerprint/corp-secret-$h"
+    touch "$p/build/serde/$h/out/libserde-$h.rlib" "$p/build/room-core/$h/out/libroom_core-$h.rlib"
+    touch "$p/deps/libserde-$h.rlib" "$p/deps/serde-$h.d" "$p/deps/libroom_core-$h.rlib" "$p/deps/room_core-$h.d" "$p/deps/libapp-$h.rlib" "$p/deps/app-$h" "$p/app" "$p/app.d"
+    touch "$p/.fingerprint/md-5-$h/lib-md5" "$p/.fingerprint/md-5-$h/lib-md5.json" "$p/deps/libmd5-$h.rlib" "$p/deps/md5-$h.d" \
+      "$p/.fingerprint/rc-proto-$h/lib-rcp" "$p/deps/librcp-$h.rlib" "$p/deps/librcp-$h.rmeta" "$p/deps/rcp-$h.d" \
+      "$p/deps/libcorp_secret-$h.rlib" "$p/deps/corp_secret-$h.d"
+    touch "$p/.fingerprint/serde-$h/lib-serde" "$p/.fingerprint/room-core-$h/run-build-script-build-script-build"
+    dep_info "$p/deps/serde-$h.d" $io_src/serde-0.1.0/src/lib.rs
+    dep_info "$p/build/serde/$h/out/serde-$h.d" $io_src/serde-0.1.0/src/lib.rs
+    dep_info "$p/deps/md5-$h.d" $io_src/md-5-0.1.0/src/lib.rs
+    # A private crate can set `[lib] name = "cfg_if"`, the name of crates.io's cfg-if.
+    mkdir -p "$p/.fingerprint/corp-cfg-if-$h" "$p/.fingerprint/cfg-if-$i"
+    touch "$p/.fingerprint/corp-cfg-if-$h/lib-cfg_if" "$p/.fingerprint/cfg-if-$i/lib-cfg_if" "$p"/deps/libcfg_if-{$h,$i,$j}.{rlib,rmeta}
+    dep_info "$p/deps/cfg_if-$h.d" $corp_src/corp-cfg-if-0.1.0/src/lib.rs
+    dep_info "$p/deps/cfg_if-$i.d" $io_src/cfg-if-0.1.0/src/lib.rs
+    # serde's build script: the program (it has dep-info), and its run, which only its package names.
+    mkdir -p "$p/build/serde-$i" "$p/.fingerprint/serde-$i" "$p/build/serde-$j/out" "$p/.fingerprint/serde-$j"
+    touch "$p/.fingerprint/serde-$i/build-script-build-script-build" "$p/.fingerprint/serde-$j/run-build-script-build-script-build" "$p/build/serde-$j/out/gen.rs"
+    dep_info "$p/build/serde-$i/build_script_build-$i.d" $io_src/serde-0.1.0/build.rs
+  done
+  # The newer build-dir layout: no .fingerprint/, each package in build/<pkg>/<hash>/; a build
+  # script's output names no checkout, so only the stripper can remove it.
+  p=target/new/debug
+  mkdir -p "$p/build/serde/$h/out" "$p/build/serde/$h/fingerprint" "$p/build/room-core/$h/out" "$p/deps" target/nextest/ci target/tmp \
+    target/doc/app/build/serde target/..hidden target/wasm32v1-none/doc/priv/build/serde/x/fingerprint
+  touch "$p/build/serde/$h/out/libserde-$h.rlib" "$p/deps/libserde-$h.rlib" "$p/deps/libroom_core-$h.rlib" target/nextest/ci/junit.xml target/tmp/x \
+    target/doc/app/build/serde/index.html target/..hidden/x
+  # As cargo 1.100 lays it out: a crate, its build script and the script's run, each in its own hash.
+  mkdir -p "$p"/build/{cfg-if,corp-cfg-if,serde}/{$h,$i,$j}/{out,fingerprint}
+  dep_info "$p/deps/serde-$h.d" $io_src/serde-0.1.0/src/lib.rs
+  dep_info "$p/build/serde/$h/out/serde-$h.d" $io_src/serde-0.1.0/src/lib.rs
+  dep_info "$p/build/serde/$i/out/build_script_build.d" $io_src/serde-0.1.0/build.rs
+  touch "$p/build/serde/$j/fingerprint/run-build-script-build-script-build"
+  dep_info "$p/build/serde/$j/out/zstd.d" zstd/lib/common.h # C code its script built
+  dep_info "$p/build/cfg-if/$i/out/cfg_if-$i.d" $io_src/cfg-if-0.1.0/src/lib.rs
+  dep_info "$p/build/cfg-if/$h/out/cfg_if-$h.d" $corp_src/cfg-if-0.1.0/src/lib.rs # its lockfile entry moved here from a private registry
+  dep_info "$p/build/corp-cfg-if/$h/out/cfg_if-$h.d" $corp_src/corp-cfg-if-0.1.0/src/lib.rs
+  touch "$p"/build/cfg-if/{$h,$i,$j}/out/libcfg_if.rmeta
+  # Git crate `c` writes libc-<hash>.rlib, the name of crates.io libc's library.
+  touch target/debug/deps/libc-fedcba9876543210.rlib "target/debug/deps/liblibc-$h.rlib"
+  dep_info "target/debug/deps/libc-$h.d" $io_src/libc-0.1.0/src/lib.rs
+  dep_info target/debug/deps/c-fedcba9876543210.d $git_src/src/lib.rs
+  # A workspace crate `log` beside crates.io's: only the dep-info tells which hash is whose.
+  local l=1111111111111111 w=2222222222222222 g=3333333333333333
+  p=target/debug
+  mkdir -p "$p/.fingerprint/log-$l" "$p/.fingerprint/log-$w"
+  touch "$p"/.fingerprint/log-{$l,$w}/lib-log
+  touch "$p"/deps/liblog-{$l,$w,$g}.rlib
+  echo "$PWD/$p/deps/log-$l.d: /h/.cargo/registry/src/index.crates.io-1/log-0.1.0/src/lib.rs" > "$p/deps/log-$l.d"
+  echo "$PWD/$p/deps/log-$w.d: crates/log/src/lib.rs /h/.cargo/registry/src/index.crates.io-1/x.rs" > "$p/deps/log-$w.d"
+  p=target/new/debug
+  mkdir -p "$p"/build/log/{$l,$w,$g}/out
+  echo "$PWD/$p/build/log/$l/out/log-$l.d: /h/.cargo/registry/src/index.crates.io-1/log-0.1.0/src/lib.rs" > "$p/build/log/$l/out/log-$l.d"
+  echo "$PWD/$p/build/log/$w/out/log-$w.d: crates/log/src/lib.rs" > "$p/build/log/$w/out/log-$w.d"
+  echo "private generated code" > "$p/build/room-core/$h/out/gen.rs"
+  touch target/lcov.info target/CACHEDIR.TAG target/llvm-cov-target/a.profraw target/llvm-cov-target/demo.profdata
+  mkdir -p target/doc/app cargo/git/checkouts/private-1 cargo/git/db/private-1
+  mkdir -p cargo/registry/{index,cache,src}/{index.crates.io-1,crates.corp.example-2,index.crates.io-mirror.example-3}
+}
+strip=$out/.config/scripts/cache-strip-private.sh sf=$(mktemp -d)
+(
+  strip_fixture "$sf/w"
+  CARGO_HOME=$PWD/cargo "$strip" target >"$log" 2>&1 || { cat "$log"; die "the stripper failed on a clean tree"; }
+  h=0123456789abcdef i=aaaaaaaaaaaaaaaa j=bbbbbbbbbbbbbbbb
+  for p in target/debug target/llvm-cov-target/debug target/wasm32v1-none/release; do
+    [[ -f $p/deps/libserde-$h.rlib && -f $p/deps/serde-$h.d && -d $p/.fingerprint/serde-$h && -f $p/build/serde/$h/out/libserde-$h.rlib ]] || die "the stripper dropped a crates.io crate in $p"
+    [[ -f $p/deps/libmd5-$h.rlib && -f $p/deps/md5-$h.d && -f $p/.fingerprint/md-5-$h/lib-md5 ]] || die "the stripper dropped a crates.io crate whose library is renamed in $p"
+    # rc-proto's files name no checkout here (as with trim-paths), so only the stripper can remove them.
+    for f in "deps/libroom_core-$h.rlib" "deps/room_core-$h.d" "build/room-core-$h" ".fingerprint/room-core-$h" build/room-core "deps/libapp-$h.rlib" "deps/app-$h" app app.d incremental \
+      "deps/librcp-$h.rlib" "deps/librcp-$h.rmeta" "deps/rcp-$h.d" ".fingerprint/rc-proto-$h" "deps/libcorp_secret-$h.rlib" "deps/corp_secret-$h.d" ".fingerprint/corp-secret-$h"; do
+      [[ ! -e $p/$f ]] || die "the stripper left $p/$f"
+    done
+  done
+  [[ $(cd cargo/registry && echo */*) == "cache/index.crates.io-1 index/index.crates.io-1 src/index.crates.io-1" ]] \
+    || die "the stripper keeps another registry's crates in CARGO_HOME/registry, or drops crates.io's"
+  [[ ! -e target/lcov.info && ! -e target/llvm-cov-target/a.profraw && ! -e target/llvm-cov-target/demo.profdata && ! -e target/doc && ! -e cargo/git && -f target/CACHEDIR.TAG ]] \
+    || die "the stripper left reports, docs or CARGO_HOME/git"
+  [[ -f target/new/debug/build/serde/$h/out/libserde-$h.rlib && -f target/new/debug/deps/libserde-$h.rlib ]] || die "the stripper dropped a crates.io crate in the newer layout"
+  [[ ! -e target/new/debug/build/room-core && ! -e target/new/debug/deps/libroom_core-$h.rlib ]] || die "the stripper left a git crate in the newer layout"
+  for p in target/debug target/llvm-cov-target/debug target/wasm32v1-none/release; do
+    [[ $(cd $p && echo deps/*cfg_if* .fingerprint/*cfg-if*) == "deps/cfg_if-$i.d deps/libcfg_if-$i.rlib deps/libcfg_if-$i.rmeta .fingerprint/cfg-if-$i" ]] \
+      || die "a crate from another registry that builds cfg_if, or one without dep-info, must go and crates.io's cfg-if stay: $(ls $p/deps $p/.fingerprint)"
+    [[ -f $p/build/serde-$i/build_script_build-$i.d && -d $p/.fingerprint/serde-$i && -f $p/build/serde-$j/out/gen.rs && -d $p/.fingerprint/serde-$j ]] \
+      || die "the stripper dropped a crates.io build script or its run, so cargo would rebuild what needs it"
+  done
+  [[ $(cd target/new/debug/build && echo *cfg-if*/* serde/*) == "cfg-if/$i serde/$h serde/$i serde/$j" ]] || die "the newer layout keeps units by dep-info, not by name: $(cd target/new/debug/build && echo */*)"
+  [[ ! -e target/nextest && ! -e target/tmp && ! -e target/doc && ! -e target/..hidden && ! -e target/wasm32v1-none/doc ]] || die "the stripper left a directory that is not a profile"
+  [[ ! -e target/debug/deps/libc-fedcba9876543210.rlib && -f target/debug/deps/liblibc-$h.rlib ]] || die "the stripper kept a git crate named like a crates.io library"
+  [[ -f target/debug/deps/liblog-1111111111111111.rlib && -d target/debug/.fingerprint/log-1111111111111111 ]] || die "the stripper dropped crates.io's log because a workspace crate has its name"
+  [[ ! -e target/debug/deps/liblog-2222222222222222.rlib && ! -e target/debug/.fingerprint/log-2222222222222222 && ! -e target/debug/deps/liblog-3333333333333333.rlib ]] \
+    || die "the stripper kept a workspace crate named like a crates.io one"
+  [[ $(ls target/new/debug/build/log) == 1111111111111111 ]] || die "in the newer layout the stripper must keep crates.io's log and drop the workspace's: $(ls target/new/debug/build/log 2>&1)"
+  # A private repo keeps its git dependencies, checkouts included, and still drops its own crates.
+  strip_fixture "$sf/w"
+  for f in room_core rcp; do echo "x: /h/.cargo/git/checkouts/private-1/a/src/lib.rs" > "target/debug/deps/$f-$h.d"; done
+  KEEP_GIT_CRATES=true CARGO_HOME=$PWD/cargo "$strip" target >"$log" 2>&1 || { cat "$log"; die "the stripper failed with KEEP_GIT_CRATES"; }
+  for f in "deps/libroom_core-$h.rlib" "deps/librcp-$h.rlib" "build/room-core-$h" ".fingerprint/rc-proto-$h" "deps/libserde-$h.rlib"; do
+    [[ -e target/debug/$f ]] || die "KEEP_GIT_CRATES dropped $f"
+  done
+  [[ -d cargo/git/checkouts/private-1 && ! -e target/debug/deps/libapp-$h.rlib && ! -e target/debug/deps/libcorp_secret-$h.rlib && ! -e target/debug/app && ! -e target/lcov.info ]] \
+    || die "KEEP_GIT_CRATES dropped the checkouts, or kept a workspace crate, another registry's or an output"
+  strip_fixture "$sf/w"
+  CARGO_HOME=$PWD/cargo "$strip" target/ >"$log" 2>&1 && [[ -f target/debug/deps/libserde-$h.rlib ]] || { cat "$log"; die "the stripper given target/ (trailing slash) dropped crates.io crates"; }
+  strip_fixture "$sf/w"
+  echo "/home/runner/.cargo/git/checkouts/private-1/a/src/lib.rs" >> target/debug/deps/serde-0123456789abcdef.d
+  CARGO_HOME=$PWD/cargo rejects "still name a git checkout" "$strip" target
+  for f in crates.corp.example-2 internal.example-0123456789abcdef index.crates.io-mirror.example-3; do
+    strip_fixture "$sf/w"
+    printf 'a\0/home/runner/.cargo/registry/src/%s/corp-secret-0.1.0/src/lib.rs\0b' $f > target/debug/deps/libserde-0123456789abcdef.rlib
+    CARGO_HOME=$PWD/cargo rejects "another registry" "$strip" target
+  done
+  # Many leaks: a grep piped into head can die of SIGPIPE and look clean.
+  strip_fixture "$sf/w"
+  for i in $(seq 1 400); do printf 'x: /h/.cargo/registry/src/index.crates.io-1/serde-0.1.0/src/lib.rs\n/home/runner/.cargo/git/checkouts/private-1/a/src/%s.rs\n' "$i" > "target/debug/deps/serde-$(printf '%016x' "$i").d"; done
+  CARGO_HOME=$PWD/cargo rejects "still name a git checkout" "$strip" target
+  # An unreadable file: grep exits 2, which must not pass as clean.
+  strip_fixture "$sf/w"
+  touch target/debug/deps/libserde-0123456789abcdef.rmeta && chmod 000 target/debug/deps/libserde-0123456789abcdef.rmeta
+  CARGO_HOME=$PWD/cargo rejects "could not be read" "$strip" target
+  chmod 644 target/debug/deps/libserde-0123456789abcdef.rmeta
+  # Run by hand on a laptop it would delete the developer's ~/.cargo/git (private checkouts that
+  # need network and keys to fetch again), so outside CI it wants CARGO_HOME named.
+  strip_fixture "$sf/w"
+  mkdir -p home/.cargo/git/checkouts/private-1
+  (unset CI CARGO_HOME && export HOME=$PWD/home && rejects "outside CI" "$strip" target) || exit 1
+  [[ -d home/.cargo/git/checkouts/private-1 ]] || die "the stripper run outside CI deleted ~/.cargo/git"
+  # Every build gate skipped: no target/, so nothing to leak; the save must still go ahead.
+  strip_fixture "$sf/w"
+  rm -rf target
+  CARGO_HOME=$PWD/cargo "$strip" target >"$log" 2>&1 && [[ ! -e cargo/git ]] || { cat "$log"; die "the stripper failed without a target directory, or left CARGO_HOME/git"; }
+  rm -rf target && echo "/home/runner/.cargo/git/checkouts/private-1/a/src/lib.rs" > target
+  CARGO_HOME=$PWD/cargo rejects "is not a directory" "$strip" target
+  strip_fixture "$sf/w"
+  rm Cargo.lock
+  CARGO_HOME=$PWD/cargo rejects "Cargo.lock not found" "$strip" target
+)
+rm -rf "$sf"
+echo "ok: rust-ci.yml saves from main only, after the stripper; the stripper keeps crates.io crates and drops git and workspace ones"
+
+echo "== workflows: one runner setting per class (heavy, light), never our own runners for forks"
+[[ $(grep -cF 'runs-on: &heavy' "$ci") == 1 && $(grep -cF 'runs-on: &light' "$ci") == 1 && $(grep -cE 'runs-on: [^*]' "$ci") == 2 ]] \
+  || die "rust-ci.yml must write each runner expression once (YAML anchors &heavy and &light), not per job"
+for job in $(yq '.jobs | keys | .[]' "$ci"); do
+  case $job in check | test | msrv | docker) class=heavy ;; *) class=light ;; esac
+  # Not head.repo.fork: head.repo is null once the fork is deleted, and null would pick our runners.
+  [[ $(yq "explode(.) | .jobs.$job.runs-on" "$ci") == "\${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-$class || '\"ubuntu-latest\"') }}" ]] \
+    || die "rust-ci.yml job $job does not take its runner from inputs.runs-on-$class with the fork guard"
+done
+# Every reusable job has a class: a job with no class is a bug (it would ignore the project's runners).
+nightly="$here/.github/workflows/rust-nightly.yml"
+for job in $(yq '.jobs | keys | .[]' "$nightly"); do
+  [[ $(yq "explode(.) | .jobs.$job.runs-on" "$nightly") == "\${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON(inputs.runs-on-heavy || '\"ubuntu-latest\"') }}" ]] \
+    || die "rust-nightly.yml job $job does not take its runner from inputs.runs-on-heavy"
+done
+echo "ok: build jobs run on inputs.runs-on-heavy, the rest on inputs.runs-on-light, forks on ubuntu-latest; nightly jobs are heavy"
+# Public and network-neutral: a project's CI profile (runners, mirrors, caches) lives in the
+# project and reaches these workflows only as inputs. No LAN address or LAN_* variable here.
+lan=$(git -C "$here" ls-files -z | grep -zv -e '\.md$' -e '^check\.sh$' | (cd "$here" && xargs -0 grep -nIE '10\.0\.20\.[0-9]|(^|[^A-Za-z0-9_])LAN_[A-Z]' --)) \
+  && die "LAN addresses or LAN_* variables in the starter: $lan"
+echo "ok: no LAN address or LAN_* variable in the starter"
 min=$(sed -n 's/^_min_copier_version: "\(.*\)"/\1/p' "$here/copier.yml")
 uvx "copier@$min" copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo "$here" "$out.old"
 unpinned "$out.old"/.github/workflows/rust-starter*.yml && die "copier $min does not pin the shared workflow"
@@ -81,6 +331,11 @@ echo "ok: settings deny bypasses and .env.local reads; the CI concurrency group 
 actionlint .github/workflows/rust-starter*.yml
 grep -qF "skip-gates: \${{ vars.RUST_STARTER_SKIP_GATES }}" .github/workflows/rust-starter.yml \
   || die "the project workflow does not pass skip-gates from its repository variable"
+{ grep -qF "runs-on-heavy: \${{ vars.RUNNER_HEAVY }}" .github/workflows/rust-starter.yml \
+  && grep -qF "runs-on-light: \${{ vars.RUNNER_LIGHT }}" .github/workflows/rust-starter.yml; } \
+  || die "the project workflow does not pass the runners from RUNNER_HEAVY and RUNNER_LIGHT"
+grep -qF "runs-on-heavy: \${{ vars.RUNNER_HEAVY }}" .github/workflows/rust-starter-nightly.yml \
+  || die "the nightly workflow does not pass runs-on-heavy from RUNNER_HEAVY"
 echo "ok: the rendered workflows lint clean and pass skip-gates"
 
 echo "== required checks only on a new repo"
@@ -111,7 +366,7 @@ GH_CREATED=2020-01-01T00:00:00Z GH_RULESETS=0 GH_PROTECTED=0 PATH=$stub:$PATH re
 GH_CREATED=$gh_now GH_RULESETS=1 GH_PROTECTED=0 PATH=$stub:$PATH rejects "already has a ruleset" $req demo/app --dry-run
 GH_CREATED=$gh_now GH_RULESETS=0 GH_PROTECTED=1 PATH=$stub:$PATH rejects "already has branch protection" $req demo/app --dry-run
 GH_CREATED=$gh_now GH_RULESETS=0 GH_PROTECTED=403 PATH=$stub:$PATH rejects "cannot read branch protection" $req demo/app --dry-run
-[[ $(required $req demo/app) == "rust / scope,rust / check,rust / msrv,rust / coverage,rust / commits,rust / secrets" ]] \
+[[ $(required $req demo/app) == "rust / check,rust / test,rust / msrv,rust / commits,rust / secrets" ]] \
   || die "require-checks would not require every rust-ci.yml job: $(required $req demo/app)"
 for j in $(required $req demo/app | tr ',' '\n' | sed 's#^rust / ##'); do
   grep -q "^  $j:$" "$here/.github/workflows/rust-ci.yml" || die "require-checks requires $j, which rust-ci.yml does not have"
@@ -119,7 +374,7 @@ done
 while read -r j; do
   [[ $j == docker || ,$(required $req demo/app), == *",rust / $j,"* ]] || die "rust-ci.yml job $j is not required by require-checks.sh"
 done < <(sed -nE '/^jobs:/,$ s/^  ([a-z-]+):$/\1/p' "$here/.github/workflows/rust-ci.yml")
-echo "ok: on a new repo it requires rust / scope, check, msrv, coverage, commits and secrets; it refuses an old or protected repo"
+echo "ok: on a new repo it requires rust / check, test, msrv, commits and secrets; it refuses an old or protected repo"
 
 echo "== retired template paths: copier update would delete them, even a project's own ci.yml"
 outputs() { git -C "$here" ls-tree -r --name-only "$1" -- template | sed -e 's#^template/##' -e 's#\.jinja$##' | sort -u; }
@@ -194,6 +449,64 @@ PATH="$log.bin" .config/scripts/gitleaks-staged.sh 2>"$log" || die "pre-commit f
 grep -q "CI still scans" "$log" || die "no warning when gitleaks is missing"
 echo "ok: without gitleaks the pre-commit scan warns and passes"
 reset "$init"
+
+echo "== 6a git hooks: what a commit and a push check, installed for real, and nothing that compiles"
+hookrepo=$(mktemp -d -p "$stub")
+git clone -q "$out" "$hookrepo/r" 2>/dev/null
+git init -q --bare "$hookrepo/up"
+(
+  cd "$hookrepo/r"
+  git config user.name t && git config user.email t@example.com && git config commit.gpgsign false
+  # shellcheck disable=SC2031 # only here
+  unset CI
+  rejects "not installed (no pre-commit). Run: lefthook install" .config/scripts/wiring-check.sh
+  CI=true .config/scripts/wiring-check.sh || die "missing hooks failed the wiring check in CI"
+  git config core.hooksPath .gone
+  rejects "core.hooksPath is '.gone'.*Run: git config --unset core.hooksPath && lefthook install" .config/scripts/wiring-check.sh --hooks-installed
+  git config --unset core.hooksPath
+  says "Run: lefthook install" env CLAUDE_PROJECT_DIR="$PWD" bash -c "$(jq -r '.hooks.SessionStart[0].hooks[0].command' .claude/settings.json)" \
+    || { cat "$log"; die "the SessionStart hook does not say that the git hooks are missing"; }
+  lefthook install >/dev/null
+  .config/scripts/wiring-check.sh || die "installed hooks are reported as missing"
+  { git worktree add -q ../wt && (cd ../wt && .config/scripts/wiring-check.sh --hooks-installed); } || die "a worktree does not see the shared hooks"
+  git worktree remove ../wt
+  # Any cargo build, check or clippy in a hook would leave a target/.
+  { git remote set-url origin ../up && git push -q origin HEAD:main 2>"$log"; } || { cat "$log"; die "a clean push was refused"; }
+  printf 'fn   spaced() {}\n' >> crates/app/src/main.rs && git add -A && printf 'mod app;\n' > crates/app/src/other.rs
+  rejects "not formatted (run: cargo fmt --all): crates/app/src/main.rs" git commit -m "feat: bad format"
+  git checkout -q HEAD -- crates && git clean -fdq crates
+  # Only the staged content counts, and only that file, not the modules it declares.
+  printf 'fn   unstaged() {}\n' >> crates/telemetry/src/lib.rs
+  { echo '// staged' >> crates/app/src/main.rs && git add crates/app && git commit -qm "feat: good format" 2>"$log"; } || { cat "$log"; die "an unstaged file failed the commit"; }
+  git checkout -q -- crates
+  echo 'It is teh end.' > note.md && git add note.md
+  rejects "teh" git commit -m "docs: a typo"
+  git rm -qf note.md
+  rejects "bad commit subject" git commit --allow-empty -m "Bad subject"
+  # What a commit made elsewhere (no hooks) brings in, the push refuses.
+  bad() { # bad WHY SUBJECT FILE LINE
+    local at; at=$(git rev-parse HEAD)
+    printf '%s\n' "$4" >> "$3" && git add -A
+    git update-ref HEAD "$(git commit-tree -p HEAD -m "$2" "$(git write-tree)")"
+    rejects "$1" git push origin HEAD:main
+    git reset -q --hard "$at"
+  }
+  bad "Diff in" "feat: x" crates/config/src/lib.rs 'fn   x() {}'
+  bad "teh" "feat: x" note.md 'teh'
+  bad "out of date" "feat: x" lints.toml 'rust.missing_docs = "deny"'
+  bad "bad commit subject" "Bad subject" note.md 'fine'
+  git push -q origin HEAD:main 2>"$log" || { cat "$log"; die "a good push was refused"; }
+  # Subjects already on the remote are not judged again, and a deleted branch has none.
+  git update-ref HEAD "$(git commit-tree -p HEAD -m "Bad but pushed" "HEAD^{tree}")"
+  git update-ref refs/remotes/origin/main HEAD
+  git commit -q --allow-empty -m "feat: next"
+  zero=0000000000000000000000000000000000000000
+  printf 'refs/heads/b %s refs/heads/b %s\n(delete) %s refs/heads/c %s\n' "$(git rev-parse HEAD)" "$zero" "$zero" "$(git rev-parse HEAD)" \
+    | .config/scripts/commit-msg.sh --pushed origin || die "a push was refused for a commit the remote has"
+  [[ ! -e target ]] || die "a git hook compiled something"
+  { PATH="$log.bin" .config/scripts/typos.sh 2>"$log" && grep -q "CI still checks" "$log"; } || die "the typos hook failed without typos"
+)
+echo "ok: hooks check format, spelling, secrets, lints drift and subjects, without compiling; missing hooks are reported outside CI"
 
 echo "== 7 settings and secrets"
 sed -i 's/^API_TOKEN=$/API_TOKEN=tok-real-value/' .env.schema
@@ -362,16 +675,16 @@ if grep -qE '^\[ *workspace\.lints\.' Cargo.toml; then die "just lints left a sp
 echo "ok: spaced headers and empty tables move or go; comments in a moved table are kept"
 reset "$init"
 echo 'rust.missing_docs = "deny"' >> lints.toml && just lints
-owned=(clippy.toml deny.toml docs/shared-modules.md docs/brief.md crates/app/Cargo.toml AGENTS.md CLAUDE.md
+owned=(clippy.toml deny.toml lefthook.yml docs/shared-modules.md docs/brief.md crates/app/Cargo.toml AGENTS.md CLAUDE.md
   justfile .gitignore rust-toolchain.toml rustfmt.toml .github/dependabot.yml .claude/settings.json .env.schema
   fuzz/Cargo.toml .cargo/mutants.toml)
 for f in "${owned[@]}"; do echo '# mine' >> "$f"; done
-echo 'local edit' | tee -a docs/starter/rules.md .config/starter.just >/dev/null
+echo '# local edit' | tee -a docs/starter/rules.md .config/{starter.just,lefthook.yml,lints.toml,deny.toml} >/dev/null
 commit "chore: local edits"
 mine=$(git rev-parse HEAD)
 uvx copier recopy --quiet --defaults --overwrite --vcs-ref=HEAD
 git diff --exit-code "$mine" -- Cargo.toml lints.toml "${owned[@]}"
-if grep -q 'local edit' docs/starter/rules.md .config/starter.just; then die "copier kept a local edit to a template-owned file"; fi
+if grep -q 'local edit' docs/starter/rules.md .config/{starter.just,lefthook.yml,lints.toml,deny.toml}; then die "copier kept a local edit to a template-owned file"; fi
 echo "ok: copier recopy keeps project-owned files (AGENTS.md, .claude/settings.json, justfile...) and resets template-owned ones"
 reset "$init"
 
@@ -491,11 +804,11 @@ echo '# a shared change' >> lints.toml
 if ! hook 2>"$log" || ! grep -q "shared files changed (lints.toml" "$log" || grep -q "cargo clippy" "$log"; then
   cat "$log"; die "a shared change made the Stop hook lint the workspace"
 fi
-says '^lint-changed: cargo clippy --workspace$' .config/scripts/lint-changed.sh --shared-all || die "pre-push did not lint the workspace"
-echo "ok: a shared change: the Stop hook says to run just lint; pre-push lints the workspace"
+says '^lint-changed: cargo clippy --workspace$' .config/scripts/lint-changed.sh --shared-all || die "--shared-all did not lint the workspace"
+echo "ok: a shared change: the Stop hook says to run just lint; --shared-all lints the workspace"
 git update-ref -d refs/remotes/origin/main; reset "$init"
 says '^lint-changed: no origin/main: cargo clippy --workspace$' .config/scripts/lint-changed.sh --shared-all \
-  || { cat "$log"; die "without origin/main pre-push did not lint the workspace"; }
+  || { cat "$log"; die "without origin/main --shared-all did not lint the workspace"; }
 printf '\nlint_features := "--features no-such-feature"\n' >> justfile
 rejects "no-such-feature" .config/scripts/lint-changed.sh --shared-all
 reset "$init"
@@ -516,7 +829,7 @@ cp -R .config/scripts "$single/.config/"
   echo 'fn unused_helper() {}' >> src/lib.rs
   rejects "never used" .config/scripts/lint-changed.sh
 )
-echo "ok: without origin/main pre-push lints the workspace; a root package's src/ change is linted"
+echo "ok: without origin/main --shared-all lints the workspace; a root package's src/ change is linted"
 
 echo "== 13 debt mode"
 just debt && git diff --exit-code lints.toml
@@ -543,6 +856,15 @@ just msrv >/dev/null 2>&1 || die "just msrv broke on a trailing comment"
 reset "$init"
 fn_bad 'pub fn lock(f: &std::fs::File) -> std::io::Result<()> { f.lock() }' crates/config/src/lib.rs
 rejects file_lock just msrv; reset "$init"
+says 'check --workspace --all-targets --all-features --locked' just -n msrv || { cat "$log"; die "msrv does not build all features by default"; }
+# Two features that exclude each other: --all-features cannot build, the project's lint_features can.
+printf '\n[features]\ndev = []\nstaging = []\n' >> crates/config/Cargo.toml
+printf '\n#[cfg(all(feature = "dev", feature = "staging"))]\ncompile_error!("pick one server");\n' >> crates/config/src/lib.rs
+rejects "pick one server" just msrv
+printf '\nlint_features := "--features config/staging"\n' >> justfile
+just msrv >"$log" 2>&1 || { cat "$log"; die "msrv ignores the project's lint_features"; }
+reset "$init"
+echo "ok: msrv rejects newer APIs and builds with the project's lint_features"
 
 echo "== 15 a project recipe replaces the starter's; setup refuses core.hooksPath"
 printf '\ntest:\n    echo project-test\n' >> justfile
@@ -564,7 +886,11 @@ echo "ok: core.hooksPath (or .githooks/) hooks that call the starter's scripts s
 
 echo "== 16 tests: nextest, and doctests"
 fn_bad $'/// ```\n/// assert_eq!(config::LogFormat::parse("json"), None);\n/// ```\npub const DOC: u8 = 0;' crates/config/src/lib.rs
-rejects "FAILED" just test; reset "$init"
+rejects "FAILED" just test
+rejects "FAILED" just cover HEAD
+sed -i 's/parse("json"), None/parse("nope"), None/' crates/config/src/lib.rs
+says '1 passed' just cover HEAD || { cat "$log"; die "just cover did not run a good doctest"; }
+reset "$init"
 printf 'test_features := "--features only-these"\n' >> justfile
 for r in test cover mutants; do
   says 'workspace --features only-these' just -n "$r" || { cat "$log"; die "test_features in justfile did not reach $r"; }

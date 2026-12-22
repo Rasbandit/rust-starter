@@ -41,9 +41,8 @@ elif [[ $probe != *"HTTP 404"* ]]; then
   exit 1
 fi
 # The jobs of rust-ci.yml, as GitHub names them when rust-starter.yml's job "$job" calls it.
-# scope too: when it fails, the jobs that need it are skipped, and a skipped check passes.
 # docker only when rust-starter.yml turns that job on.
-jobs=(scope check msrv coverage commits secrets)
+jobs=(check test msrv commits secrets)
 grep -qsE '^[[:space:]]+docker: true' .github/workflows/rust-starter.yml && jobs+=(docker)
 # 15368 is the GitHub Actions app, so only a run of this repo's workflow can satisfy a check.
 ruleset=$(printf '%s\n' "${jobs[@]}" | jq -R . | jq -s --arg job "$job" '{

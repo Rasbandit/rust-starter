@@ -34,7 +34,7 @@
   },
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "cat \"$CLAUDE_PROJECT_DIR/docs/shared-modules.md\"" }] }
+      { "hooks": [{ "type": "command", "command": "cat \"$CLAUDE_PROJECT_DIR/docs/shared-modules.md\"; cd \"$CLAUDE_PROJECT_DIR\" && .config/scripts/wiring-check.sh --hooks-installed 2>&1 || true" }] }
     ],
     "PostToolUse": [
       {

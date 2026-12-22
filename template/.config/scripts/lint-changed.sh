@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Clippy on the crates changed on this branch: committed since the merge base with origin/main,
-# staged, unstaged or untracked. Used by the Claude Code Stop hook and the pre-push hook.
+# staged, unstaged or untracked. Used by the Claude Code Stop hook; not by a git
+# hook (a cold target/ in each worktree makes clippy take minutes).
 # A change to a shared file (root Cargo.toml or Cargo.lock, lints, clippy.toml, .config/,
 # rust-toolchain.toml) can affect every crate:
 #   lint-changed.sh                  lints the changed crates only and says to run `just lint`
@@ -11,7 +12,7 @@ cd "$(git rev-parse --show-toplevel)"
 features=()
 # shellcheck source=SCRIPTDIR/lint-features.sh
 source .config/scripts/lint-features.sh
-# Without origin/main there is no branch to compare: pre-push lints the workspace.
+# Without origin/main there is no branch to compare: --shared-all lints the workspace.
 if ! base=$(git merge-base HEAD origin/main 2>/dev/null); then
   if [[ ${1:-} == --shared-all ]]; then
     echo "lint-changed: no origin/main: cargo clippy --workspace" >&2

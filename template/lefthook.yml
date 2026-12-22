@@ -1,5 +1,5 @@
 # Project-owned: copier update never touches this file. Your hooks go here; the starter's
-# (format, secret scan, lint changed crates, commit subject) come from .config/lefthook.yml.
+# (format, spelling, secret scan, lints drift, commit subject; nothing that compiles) come from .config/lefthook.yml.
 # Personal, git-ignored additions: lefthook-local.yml.
 extends:
   - .config/lefthook.yml

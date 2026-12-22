@@ -13,3 +13,6 @@ permissions:
 jobs:
   rust:
     uses: {{ starter_repo }}/.github/workflows/rust-nightly.yml@{{ _copier_conf.vcs_ref_hash }}
+    with:
+      # Runner labels as JSON (repository variable RUNNER_HEAVY); unset means ubuntu-latest.
+      runs-on-heavy: {% raw %}${{ vars.RUNNER_HEAVY }}{% endraw %}

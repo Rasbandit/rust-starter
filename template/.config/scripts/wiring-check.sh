@@ -8,7 +8,9 @@
 #   core.hooksPath (default .githooks/) call .config/scripts/commit-msg.sh and gitleaks-staged.sh
 # - no unchanged copy of a file an older starter wrote and this one retired (copier update
 #   keeps retired paths, since a project may have made one its own, e.g. ci.yml)
+# - outside CI: those hooks are installed in this clone, so they do run
 # --hooks-path checks only the core.hooksPath hooks (`just setup` uses it).
+# --hooks-installed checks only that the hooks are installed (the Claude Code SessionStart hook).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 hooks=$(git config core.hooksPath || echo .githooks)
@@ -19,6 +21,25 @@ hooks_path_wired() {
 if [[ ${1:-} == --hooks-path ]]; then hooks_path_wired; exit; fi
 fail=0
 problem() { echo "wiring: $*" >&2; fail=1; }
+# git runs what is in its hooks directory (core.hooksPath, or the one every worktree shares), and
+# says nothing when that is empty or does not exist.
+hooks_installed() {
+  local h dir path
+  dir=$(git rev-parse --git-path hooks)
+  for h in pre-commit commit-msg pre-push; do
+    grep -qsE 'lefthook|\.config/scripts/' "$dir/$h" && [[ -x $dir/$h ]] && continue
+    # Hand-written hooks call the starter's scripts; those need no pre-push.
+    [[ $h == pre-push ]] && hooks_path_wired && continue
+    if path=$(git config core.hooksPath); then
+      problem "the git hooks are not running: core.hooksPath is '$path', which has no $h hook from the starter. Run: git config --unset core.hooksPath && lefthook install"
+    else
+      problem "the git hooks are not installed (no $h). Run: lefthook install"
+    fi
+    return
+  done
+}
+if [[ ${1:-} == --hooks-installed ]]; then hooks_installed; exit "$fail"; fi
+[[ ${CI:-} == true ]] || hooks_installed
 grep -qsE "^import [\"']\.config/starter\.just[\"']" justfile \
   || problem "justfile must contain: import '.config/starter.just' (see the starter's template/justfile)"
 grep -qs 'docs/starter/rules.md' AGENTS.md CLAUDE.md \
