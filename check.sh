@@ -387,7 +387,10 @@ case "$*" in
       *) echo "$GH_RULESETS" ;;
     esac ;;
   *"repos/demo/app --jq .private"*) echo "$GH_PRIVATE" ;;
-  *"-X "*) echo "$*" >> "$GH_CALLS" ;;
+  *"-X "* | "variable set "*) echo "$*" >> "$GH_CALLS" ;;
+  *"/organization-variables?"*)
+    [[ -n ${GH_ORG_RUNNER:-} ]] || { echo "gh: Validation Failed (HTTP 422)" >&2; exit 1; }
+    echo "$GH_ORG_RUNNER" ;;
   *"/actions/variables/RUNNER_"*)
     v="GH_${2##*/}"; [[ -n ${!v:-} ]] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
     echo "${!v}" ;;
@@ -446,10 +449,11 @@ rejects "is not a runner as JSON" setup_repo y true "" "" --heavy ubuntu-latest
 [[ ! -s $calls && ! -e .git/hooks/pre-commit ]] || die "setup-repo changed something without a yes: $(cat "$calls")"
 says "cost money on a private repo" setup_repo y true "" "$own" --heavy '"ubuntu-latest"' || { cat "$log"; die "setup-repo does not say that GitHub's machines cost money"; }
 grep -q "Nothing on GitHub blocks a merge" "$log" && [[ -e .git/hooks/pre-commit ]] || { cat "$log"; die "setup-repo did not install the hooks or report merge protection"; }
-[[ $(cat "$calls") == *"-X POST repos/demo/app/actions/variables -f name=RUNNER_HEAVY -f value=\"ubuntu-latest\""*"-X PATCH repos/demo/app/actions/variables/RUNNER_LIGHT "* ]] || die "setup-repo set the wrong variables: $(cat "$calls")"
+[[ $(cat "$calls") == *'variable set RUNNER_HEAVY --repo demo/app --body "ubuntu-latest"'*'variable set RUNNER_LIGHT --repo demo/app --body "ubuntu-latest"'* ]] || die "setup-repo set the wrong variables: $(cat "$calls")"
 says "RUNNER_LIGHT: not set -> \"ubuntu-latest\"" setup_repo y false "" "" || { cat "$log"; die "a public repo should get ubuntu-latest"; }
 says "RUNNER_HEAVY stays" setup_repo y true "$own" "$own" || { cat "$log"; die "setup-repo did not keep what is set"; }
 [[ ! -s $calls ]] || die "setup-repo wrote a variable that was already right"
+GH_ORG_RUNNER=$own says "RUNNER_HEAVY stays" setup_repo y true "" "" || { cat "$log"; die "setup-repo does not see a runner the organization sets"; }
 lefthook uninstall >/dev/null 2>&1; rm -f .git/hooks/{pre-commit,pre-push,commit-msg}
 echo "ok: setup-repo changes nothing without a yes, names the cost, sets both variables, installs the hooks, reports merge protection"
 

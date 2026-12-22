@@ -23,10 +23,12 @@ done
 [[ -n $repo ]] || repo=$(git remote get-url origin 2>/dev/null | sed -nE 's#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p' | sed 's/\.git$//')
 [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || stop "no GitHub repo: name it (OWNER/REPO), or add it as the remote 'origin'"
 private=$(gh api "repos/$repo" --jq .private) || stop "cannot read $repo"
-current() { # current NAME: the variable's value, empty when it is not set
+current() { # current NAME: the repository's value, else its organization's, else empty
   local out
   if out=$(gh api "repos/$repo/actions/variables/$1" --jq .value 2>&1); then echo "$out"
-  elif [[ $out != *"HTTP 404"* ]]; then stop "cannot read the variable $1 of $repo: $out"; fi
+  elif [[ $out != *"HTTP 404"* ]]; then stop "cannot read the variable $1 of $repo: $out"
+  elif out=$(gh api "repos/$repo/actions/organization-variables?per_page=100" --jq ".variables[] | select(.name == \"$1\") | .value" 2>&1); then echo "$out"
+  elif [[ $out != *"HTTP 422"* ]]; then stop "cannot read the organization variables of $repo: $out"; fi # 422: no organization
 }
 had_heavy=$(current RUNNER_HEAVY); had_light=$(current RUNNER_LIGHT)
 default=""; [[ $private == true ]] || default='"ubuntu-latest"'
@@ -55,10 +57,9 @@ answer=""
 read -r -p "Go on? [y/N] " answer || true
 [[ $answer == [yY] ]] || { echo; stop "nothing changed"; }
 for name in "${changes[@]}"; do
-  value=$heavy had=$had_heavy
-  [[ $name == RUNNER_HEAVY ]] || value=$light had=$had_light
-  if [[ -n $had ]]; then gh api -X PATCH "repos/$repo/actions/variables/$name" -f "name=$name" -f "value=$value" >/dev/null
-  else gh api -X POST "repos/$repo/actions/variables" -f "name=$name" -f "value=$value" >/dev/null; fi
+  value=$heavy
+  [[ $name == RUNNER_HEAVY ]] || value=$light
+  gh variable set "$name" --repo "$repo" --body "$value" >/dev/null
   echo "set $name"
 done
 just setup
