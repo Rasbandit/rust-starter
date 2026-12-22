@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The container files agree on versions and env names. The env names need compose.yaml.
-# - The Dockerfile's Rust image (FROM rust:1.2.3-slim-trixie) has the version rust-toolchain.toml pins, so
-#   the image is built with the compiler the tests ran with.
+# - Every official rust image in the Dockerfile has the version rust-toolchain.toml pins, so the image is
+#   built with the compiler the tests ran with. A channel with no number (stable, nightly) pins none.
 # - The Debian release it is built on is the one it runs on, so the binary finds the glibc it was linked
-#   against. Any other builder or runtime image is not compared.
+#   against. Alpine, distroless/static (no glibc) and any other image are not compared.
 # - Every variable compose.yaml interpolates (${NAME} or $NAME) is in .env.example, and every
 #   name in .env.example is used there: a missing one is silently empty, a stale one misleads.
 # - Every variable set for the container (compose `environment:` keys, Dockerfile ENV) is one the
@@ -20,19 +20,55 @@ if [[ ! -f Dockerfile ]] && grep -qsE '^[[:space:]]+docker: true' .github/workfl
 fi
 fail=0
 problem() { echo "docker-check: $*" >&2; fail=1; }
+# The image of every FROM, without its digest, a global ARG replaced by its default.
+from_images() {
+  awk '
+    toupper($1) == "ARG" && !from {
+      for (i = 2; i <= NF; i++) { eq = index($i, "="); v = substr($i, eq + 1); gsub(/["\047]/, "", v); if (eq) arg[substr($i, 1, eq - 1)] = v }
+    }
+    toupper($1) == "FROM" {
+      from = 1
+      i = 2; while ($i ~ /^--/) i++
+      image = $i; n = 0 # n: an ARG that names itself must not loop
+      while (n++ < 99 && match(image, /\$(\{[^}]*\}|[A-Za-z0-9_]+)/)) {
+        name = substr(image, RSTART + 1, RLENGTH - 1); gsub(/[{}]/, "", name)
+        d = index(name, ":-"); other = d ? substr(name, d + 2) : ""; if (d) name = substr(name, 1, d - 1)
+        image = substr(image, 1, RSTART - 1) (arg[name] != "" ? arg[name] : other) substr(image, RSTART + RLENGTH)
+      }
+      sub(/@.*/, "", image); print image
+    }' Dockerfile
+}
+# The Debian release an image tag names, as a number; nothing when it names none.
+debian() {
+  case $1 in
+    *bullseye*) echo 11 ;; *bookworm*) echo 12 ;; *trixie*) echo 13 ;; *forky*) echo 14 ;;
+    *) sed -nE 's/.*debian:?([0-9]+).*/\1/p' <<<"$1" ;;
+  esac
+}
 if [[ -f Dockerfile ]]; then
-  # The first rust: image is the builder, the last FROM what runs.
-  read -r rust built_on < <(sed -nE 's/^FROM (.*[ /])?rust:([0-9]+\.[0-9]+\.[0-9]+)(-slim)?-([a-z]+)([@ ].*)?$/\2 \4/p' Dockerfile) || true
-  pinned=$(sed -nE 's/^channel = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' rust-toolchain.toml 2>/dev/null || true)
-  if [[ -n $rust && -n $pinned && $rust != "$pinned" ]]; then
-    problem "rust-toolchain.toml pins Rust $pinned, the Dockerfile builds with $rust: move both in one pull request"
-  fi
-  runs_on=$(grep -E '^FROM ' Dockerfile | tail -n1 | sed -nE 's/^FROM .*(debian:([a-z]+)|-debian([0-9]+)[:@ ]).*/\2\3/p')
-  # Distroless names the release by number.
-  case $built_on in bookworm) number=12 ;; trixie) number=13 ;; forky) number=14 ;; *) number= ;; esac
-  if [[ -n $built_on && -n $runs_on && $runs_on != "$built_on" && $runs_on != "$number" ]]; then
-    problem "the binary is built on Debian $built_on and runs on Debian $runs_on: move both images together"
-  fi
+  channel=$(sed -nE "s/^[[:space:]]*channel[[:space:]]*=[[:space:]]*[\"']([^\"']+)[\"'].*/\1/p" rust-toolchain.toml 2>/dev/null || true)
+  pinned=$(grep -oE '^[0-9]+(\.[0-9]+)*' <<<"$channel" || true)
+  images=$(from_images)
+  runtime=$(tail -n1 <<<"$images")
+  case $runtime in debian:* | */debian:* | *distroless/*-debian*) runs_on=$(debian "$runtime") ;; *) runs_on= ;; esac
+  [[ $runtime != *distroless/static* ]] || runs_on=
+  while read -r image; do
+    [[ $image =~ ^(.*/)?rust(:(.*))?$ && $image != rustlang/* && $image != */rustlang/* ]] || continue
+    tag=${BASH_REMATCH[3]}
+    rust=$(grep -oE '^[0-9]+(\.[0-9]+)*' <<<"$tag" || true)
+    if [[ -z $channel ]]; then
+      problem "rust-toolchain.toml has no channel = \"1.2.3\" to compare the Dockerfile's $image with"
+    elif [[ -n $pinned && -z $rust ]]; then
+      problem "rust-toolchain.toml pins Rust $pinned, the Dockerfile's $image names no version: use rust:$pinned-..."
+    # 1.100 and 1.100.1 agree: only the parts both name are compared.
+    elif [[ -n $pinned && $rust. != "$pinned".* && $pinned. != "$rust".* ]]; then
+      problem "rust-toolchain.toml pins Rust $pinned, the Dockerfile builds with $rust: move both in one pull request"
+    fi
+    built_on=$(debian "$tag")
+    if [[ -n $built_on && -n $runs_on && $built_on != "$runs_on" ]]; then
+      problem "the binary is built on Debian $built_on and runs on Debian $runs_on: move both images together"
+    fi
+  done <<<"$images"
 fi
 if [[ ! -f compose.yaml ]]; then exit "$fail"; fi
 CONFIG_SRC=${CONFIG_SRC:-crates/config/src}
