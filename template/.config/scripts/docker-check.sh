@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# The container files agree on env names. Nothing to check without compose.yaml.
+# The container files agree on versions and env names. The env names need compose.yaml.
+# - The Dockerfile's Rust image (FROM rust:1.2.3-slim-trixie) has the version rust-toolchain.toml pins, so
+#   the image is built with the compiler the tests ran with.
+# - The Debian release it is built on is the one it runs on, so the binary finds the glibc it was linked
+#   against. Any other builder or runtime image is not compared.
 # - Every variable compose.yaml interpolates (${NAME} or $NAME) is in .env.example, and every
 #   name in .env.example is used there: a missing one is silently empty, a stale one misleads.
 # - Every variable set for the container (compose `environment:` keys, Dockerfile ENV) is one the
@@ -14,11 +18,25 @@ if [[ ! -f Dockerfile ]] && grep -qsE '^[[:space:]]+docker: true' .github/workfl
   echo "docker-check: the CI docker job is on but there is no Dockerfile: run copier copy --overwrite -d docker=true (existing files are kept)" >&2
   exit 1
 fi
-[[ -f compose.yaml ]] || exit 0
-CONFIG_SRC=${CONFIG_SRC:-crates/config/src}
-OTHER=" RUST_LOG RUST_BACKTRACE TZ SSL_CERT_FILE SSL_CERT_DIR "
 fail=0
 problem() { echo "docker-check: $*" >&2; fail=1; }
+if [[ -f Dockerfile ]]; then
+  # The first rust: image is the builder, the last FROM what runs.
+  read -r rust built_on < <(sed -nE 's/^FROM (.*[ /])?rust:([0-9]+\.[0-9]+\.[0-9]+)(-slim)?-([a-z]+)([@ ].*)?$/\2 \4/p' Dockerfile) || true
+  pinned=$(sed -nE 's/^channel = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' rust-toolchain.toml 2>/dev/null || true)
+  if [[ -n $rust && -n $pinned && $rust != "$pinned" ]]; then
+    problem "rust-toolchain.toml pins Rust $pinned, the Dockerfile builds with $rust: move both in one pull request"
+  fi
+  runs_on=$(grep -E '^FROM ' Dockerfile | tail -n1 | sed -nE 's/^FROM .*(debian:([a-z]+)|-debian([0-9]+)[:@ ]).*/\2\3/p')
+  # Distroless names the release by number.
+  case $built_on in bookworm) number=12 ;; trixie) number=13 ;; forky) number=14 ;; *) number= ;; esac
+  if [[ -n $built_on && -n $runs_on && $runs_on != "$built_on" && $runs_on != "$number" ]]; then
+    problem "the binary is built on Debian $built_on and runs on Debian $runs_on: move both images together"
+  fi
+fi
+if [[ ! -f compose.yaml ]]; then exit "$fail"; fi
+CONFIG_SRC=${CONFIG_SRC:-crates/config/src}
+OTHER=" RUST_LOG RUST_BACKTRACE TZ SSL_CERT_FILE SSL_CERT_DIR "
 
 # compose.yaml without comments: a `#` at the start or after a space, outside a quoted scalar
 # (`"see #1 ${X}"` keeps ${X}). A quote opens a scalar only where one can start (after a space,

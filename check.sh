@@ -848,6 +848,18 @@ uvx copier copy --quiet --defaults --vcs-ref=HEAD -d project_name=demo -d docker
   rejects "API_TOKN is set for the container but" just docker-check; undo
   sed -i '/^\.env$/d' .gitignore
   rejects "must ignore .env" just docker-check; undo
+  # Dependabot moves the toolchain and the images in separate pull requests.
+  sed -i 's/^channel = .*/channel = "1.99.0"/' rust-toolchain.toml
+  rejects "rust-toolchain.toml pins Rust 1.99.0, the Dockerfile builds with" just docker-check; undo
+  sed -i -E 's/^(FROM rust:[0-9.]+)[^@]*/\1-slim-bookworm/' Dockerfile
+  rejects "is built on Debian bookworm and runs on Debian 13" just docker-check; undo
+  sed -i -E 's/^FROM gcr.io[^ ]*/FROM debian:bookworm-slim/' Dockerfile
+  rejects "is built on Debian trixie and runs on Debian bookworm" just docker-check; undo
+  sed -i -E 's/^FROM gcr.io[^ ]*/FROM debian:trixie-slim/' Dockerfile
+  just docker-check; undo
+  # Another builder or runtime is the project's own choice: nothing to compare.
+  sed -i -E 's/^FROM rust:[^ ]*/FROM example.com\/builder:1/; s/^FROM gcr.io[^ ]*/FROM scratch/' Dockerfile
+  just docker-check; undo
   echo 'STALE=1' >> .env.example && sed -i "s/^    init: true\$/    init: true # \${STALE}/" compose.yaml
   rejects "compose.yaml never uses" just docker-check; undo
   sed -i "s/^    image: .*/&\n    labels: { note: \"see #1 \${TEAM}\" }/" compose.yaml
