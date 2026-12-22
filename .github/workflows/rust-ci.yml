@@ -160,10 +160,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git
             ${{ env.DIR }}/target
-          key: v2-rust-starter-check-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
+          key: v3-rust-starter-check-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
           restore-keys: |
-            v2-rust-starter-check-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
-            v2-rust-starter-check-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-
+            v3-rust-starter-check-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
+            v3-rust-starter-check-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-
       # Before `just check`: a justfile that no longer imports the starter's recipes would run
       # stale gates and pass.
       - run: .config/scripts/wiring-check.sh
@@ -181,7 +181,7 @@ jobs:
       - &cache-strip
         if: steps.cache.outcome == 'success' && steps.cache.outputs.cache-hit != 'true'
         env:
-          KEEP_GIT_CRATES: false
+          KEEP_GIT_CRATES: ${{ github.event.repository.private }}
         run: .config/scripts/cache-strip-private.sh target
         working-directory: ${{ env.DIR }}
       - &cache-save
@@ -221,10 +221,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git
             ${{ env.DIR }}/target
-          key: v2-rust-starter-test-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
+          key: v3-rust-starter-test-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
           restore-keys: |
-            v2-rust-starter-test-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
-            v2-rust-starter-test-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-
+            v3-rust-starter-test-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
+            v3-rust-starter-test-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-
       - if: steps.scope.outputs.rust == 'true'
         env:
           BASE: ${{ inputs.self-test && 'origin/main' || github.base_ref && format('origin/{0}', github.base_ref) || 'HEAD' }}
@@ -258,10 +258,10 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git
             ${{ env.DIR }}/target
-          key: v2-rust-starter-msrv-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
+          key: v3-rust-starter-msrv-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles(format('{0}/rust-toolchain.toml', env.DIR), format('{0}/Cargo.toml', env.DIR), format('{0}/Cargo.lock', env.DIR)) }}
           restore-keys: |
-            v2-rust-starter-msrv-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
-            v2-rust-starter-msrv-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-
+            v3-rust-starter-msrv-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.rustc.outputs.version }}-
+            v3-rust-starter-msrv-${{ github.event.repository.private && 'private' || 'public' }}-${{ runner.os }}-${{ runner.arch }}-
       - if: steps.scope.outputs.rust == 'true'
         run: just msrv
         working-directory: ${{ env.DIR }}
