@@ -132,7 +132,7 @@ jobs:
           echo "missing=$missing" | tee -a "$GITHUB_OUTPUT"
       - &install-tools
         if: steps.tools.outputs.missing != ''
-        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with: { tool: "${{ steps.tools.outputs.missing }}" }
       # The starter's own CI: a rendered project, one commit, so the coverage diff is empty (check.sh
       # proves the floor rejects an untested change).
